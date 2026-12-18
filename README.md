@@ -1,0 +1,30 @@
+# Start Tributos
+
+Protótipo local para um catálogo de conveniência com ficha de produto, referência de preço e comparação fiscal por contexto. O projeto é independente do Start Loja.
+
+## Abrir no Mac
+
+Na pasta do projeto, execute com Node.js 22 ou mais recente:
+
+    node server.mjs
+
+Abra http://127.0.0.1:4310 no navegador. Para testar:
+
+    node --test test/*.test.mjs
+
+O servidor só atende o próprio computador e não recebe os dados dos formulários. Os cadastros ficam no armazenamento local daquele navegador, perfil e endereço; limpar os dados do site apaga a base local. Não use este protótipo como único armazenamento de uma base real.
+
+## Importar e consultar
+
+- Pesquise por nome, GTIN ou NCM. Produtos de exemplo são fictícios, inclusive preço. O campo GTIN valida o dígito, não consulta o registro do produto. NCM aceita o formato de oito dígitos, sem atribuir classificação nem consultar a tabela oficial.
+- Cadastre nome, unidade e fonte. GTIN e NCM são opcionais. Se incluir preço sugerido, informe data, município e fonte. Preço sugerido não é valor fiscal.
+- Importe um CSV UTF-8, separado por vírgula ou ponto e vírgula. As colunas obrigatórias são nome, unidade e fonte. Mantenha GTIN como **texto** na planilha. Veja a prévia e as rejeições antes de confirmar. Duplicados por GTIN não sobrescrevem cadastro.
+- Selecione um produto e preencha o contexto da operação para comparar Simples Nacional, Lucro Real e Lucro Presumido. Não há regras fiscais reais carregadas nesta versão. A consulta não infere valores ou códigos em caso de falta de dados, ausência de regra revisada ou conflito.
+
+Cabeçalho CSV completo, com preço em centavos:
+
+    nome;gtin;ncm;unidade;fonte;precoCentavos;precoFonte;precoMunicipio;precoData
+
+## Limites
+
+Não emite documento fiscal, não apura tributo e não integra com o Start Loja. O preenchimento das regras reais exige fonte oficial, contexto, vigência e revisão fiscal. Veja [o escopo e as fontes iniciais](docs/escopo-mvp.md).

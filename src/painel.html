@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Start Tributos — API IBS/CBS + IS</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --line:#334155; --txt:#e2e8f0; --muted:#94a3b8; --acc:#38bdf8; --ok:#22c55e; --warn:#f59e0b; --bad:#ef4444; }
+    * { box-sizing: border-box; }
+    body { margin:0; font:14px/1.45 system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--txt); padding:20px; }
+    h1 { margin:0 0 6px; font-size:20px; }
+    .sub { color:var(--muted); margin:0 0 18px; }
+    .grid { display:grid; grid-template-columns:1.25fr 1fr; gap:16px; align-items:start; }
+    @media (max-width:960px) { .grid { grid-template-columns:1fr; } }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+    .bar { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; align-items:center; }
+    input, select, button { background:#0b1220; color:var(--txt); border:1px solid var(--line); border-radius:6px; padding:7px 10px; font:inherit; }
+    button { background:#0284c7; border-color:#0284c7; color:#fff; cursor:pointer; font-weight:600; }
+    button.sec { background:#1e293b; border-color:var(--line); color:var(--txt); }
+    button.ok { background:#15803d; border-color:#15803d; }
+    table { width:100%; border-collapse:collapse; font-size:12.5px; }
+    th, td { text-align:left; padding:7px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+    th { color:var(--muted); font-weight:600; }
+    .pill { display:inline-block; padding:2px 7px; border-radius:999px; font-size:11px; font-weight:600; }
+    .p-revisado { background:#14532d; color:#86efac; }
+    .p-triagem_jev { background:#1e3a8a; color:#93c5fd; }
+    .p-precisa_rotulo { background:#78350f; color:#fcd34d; }
+    .p-conflito { background:#7f1d1d; color:#fca5a5; }
+    pre { background:#0b1220; border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; max-height:460px; font-size:12px; margin:10px 0 0; }
+    .stats { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px; }
+    .stat { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 12px; font-size:12px; }
+    .stat b { display:block; font-size:16px; color:var(--acc); }
+  </style>
+</head>
+<body>
+  <h1>Start Tributos — Painel de Revisão &amp; Simulador da API (IBS / CBS / IS)</h1>
+  <p class="sub">Base independente estilo IMendes • Nada é liberado para emissão sem <code>status = revisado</code></p>
+
+  <div class="stats" id="stats"></div>
+
+  <div class="grid">
+    <section class="card">
+      <div class="bar">
+        <input id="busca" placeholder="Buscar GTIN, NCM ou nome..." style="flex:1;min-width:160px" />
+        <select id="filtroStatus">
+          <option value="">Todos os status</option>
+          <option value="precisa_rotulo">precisa_rotulo</option>
+          <option value="triagem_jev">triagem_jev</option>
+          <option value="revisado">revisado</option>
+          <option value="conflito">conflito</option>
+        </select>
+        <select id="caixaLista">
+          <option value="maiuscula">MAIÚSCULA (NF-e)</option>
+          <option value="titulo">Título (Vitrine)</option>
+        </select>
+        <button id="btnBuscar">Filtrar</button>
+      </div>
+      <div class="bar">
+        <input id="revisor" value="Evaldo" placeholder="Revisado por" style="width:120px" />
+        <input id="fonte" value="https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp214.htm" style="flex:1;min-width:180px" />
+        <button class="ok" id="btnAprovarSel">Aprovar selecionados</button>
+      </div>
+      <div style="overflow:auto;max-height:520px">
+        <table>
+          <thead>
+            <tr>
+              <th><input type="checkbox" id="chkAll" /></th>
+              <th>GTIN / Nome</th>
+              <th>NCM</th>
+              <th>IBS/CBS</th>
+              <th>IS</th>
+              <th>Status</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 style="margin:0 0 10px;font-size:16px">Simulador da API (<code>POST /v1/consultar</code>)</h2>
+      <div class="bar">
+        <input id="simGtin" value="7894900010015" placeholder="GTIN (ex.: 7894900010015)" style="flex:1" />
+        <select id="simRegime">
+          <option value="simples_nacional">Simples Nacional (DAS)</option>
+          <option value="simples_regular">Simples (Opção Regular)</option>
+          <option value="lucro_presumido">Lucro Presumido</option>
+          <option value="lucro_real">Lucro Real</option>
+        </select>
+      </div>
+      <div class="bar">
+        <input id="simData" value="2026-12-18" style="width:120px" />
+        <input id="simUf" value="RR" style="width:60px" />
+        <select id="simCaixa">
+          <option value="maiuscula">MAIÚSCULA</option>
+          <option value="titulo">Título</option>
+        </select>
+        <button id="btnConsultar">Consultar</button>
+        <button class="sec" id="btnLoteDemo">Testar Lote (3 itens)</button>
+      </div>
+      <div class="bar">
+        <input id="fotoRotulo" type="file" accept="image/png,image/jpeg" style="flex:1" />
+        <button class="sec" id="btnAnalisarRotulo">Analisar rótulo (Jev Images)</button>
+      </div>
+      <pre id="saida">Clique em "Consultar" ou selecione um produto na tabela.</pre>
+    </section>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    async function carregarSaude() {
+      const h = await (await fetch('/health')).json();
+      const box = $('stats');
+      box.replaceChildren();
+      const add = (label, val) => {
+        const d = document.createElement('div');
+        d.className = 'stat';
+        const b = document.createElement('b');
+        b.textContent = val;
+        d.append(b, document.createTextNode(label));
+        box.append(d);
+      };
+      add('Produtos no catálogo', h.totalProdutos);
+      for (const f of h.filas || []) add(`Status: ${f.status}`, f.n);
+      for (const t of h.tabelasOficiais || []) add(`Tabela ${t.chave}`, t.total_registros);
+    }
+
+    async function carregarLista() {
+      const p = new URLSearchParams();
+      if ($('busca').value.trim()) p.set('busca', $('busca').value.trim());
+      if ($('filtroStatus').value) p.set('status', $('filtroStatus').value);
+      p.set('caixa', $('caixaLista').value);
+      p.set('limit', '80');
+      const data = await (await fetch(`/v1/produtos?${p}`)).json();
+      const tb = $('tbody');
+      tb.replaceChildren();
+      for (const it of data.itens) {
+        const tr = document.createElement('tr');
+        const td0 = document.createElement('td');
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.className = 'rowChk';
+        chk.value = it.gtin || '';
+        chk.disabled = !it.gtin;
+        td0.append(chk);
+
+        const td1 = document.createElement('td');
+        const b = document.createElement('b');
+        b.textContent = it.nome;
+        const small = document.createElement('div');
+        small.style.color = '#94a3b8';
+        small.textContent = `${it.gtin || '(sem GTIN)'} • ${it.categoria}`;
+        td1.append(b, small);
+
+        const td2 = document.createElement('td');
+        td2.textContent = it.ncm || '-';
+
+        const td3 = document.createElement('td');
+        td3.textContent = it.c_class_trib ? `${it.cst_ibs_cbs}/${it.c_class_trib}` : '-';
+
+        const td4 = document.createElement('td');
+        td4.textContent = it.sujeito_is_origem ? 'SIM (origem)' : 'NÃO';
+
+        const td5 = document.createElement('td');
+        const pill = document.createElement('span');
+        pill.className = `pill p-${it.status || 'triagem_jev'}`;
+        pill.textContent = it.status || 'pendente';
+        pill.title = it.motivo || '';
+        td5.append(pill);
+
+        const td6 = document.createElement('td');
+        const btn = document.createElement('button');
+        btn.className = 'sec';
+        btn.textContent = 'Testar';
+        btn.onclick = () => { $('simGtin').value = it.gtin || ''; consultarUm(); };
+        td6.append(btn);
+
+        tr.append(td0, td1, td2, td3, td4, td5, td6);
+        tb.append(tr);
+      }
+    }
+
+    async function consultarUm() {
+      const res = await fetch('/v1/consultar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          gtin: $('simGtin').value.trim(),
+          regime: $('simRegime').value,
+          data: $('simData').value.trim(),
+          uf: $('simUf').value.trim(),
+          caixa: $('simCaixa').value,
+        }),
+      });
+      $('saida').textContent = JSON.stringify(await res.json(), null, 2);
+    }
+
+    async function testarLote() {
+      const res = await fetch('/v1/consultar-lote', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filial: { uf: $('simUf').value.trim(), regime: $('simRegime').value },
+          data: $('simData').value.trim(),
+          opcoesNome: { caixa: $('simCaixa').value, semAcento: true },
+          itens: [
+            { produtoId: 'p1', gtin: '7894900010015', ncmAtual: '22021000', descricaoAtual: 'REFRI COCA COLA LT 350ML ORIGINAL' },
+            { produtoId: 'p2', gtin: '7894900700015', ncmAtual: '22021000', descricaoAtual: 'REFRI COCA COLA LT 350ML S/ACUCAR' },
+            { produtoId: 'p3', gtin: '7891991294942', ncmAtual: '99999999', descricaoAtual: 'CERV BRAHMA DUPLO MALTE' },
+          ],
+        }),
+      });
+      $('saida').textContent = JSON.stringify(await res.json(), null, 2);
+    }
+
+    async function aprovarSelecionados() {
+      const gtins = [...document.querySelectorAll('.rowChk:checked')].map((c) => c.value).filter(Boolean);
+      if (!gtins.length) return alert('Selecione ao menos 1 item com GTIN.');
+      const res = await fetch('/v1/produtos/aprovar-lote', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ gtins, revisadoPor: $('revisor').value.trim(), fonteUrl: $('fonte').value.trim() }),
+      });
+      $('saida').textContent = JSON.stringify(await res.json(), null, 2);
+      await carregarSaude();
+      await carregarLista();
+    }
+
+    async function analisarRotulo() {
+      const gtin = $('simGtin').value.trim();
+      const arquivo = $('fotoRotulo').files[0];
+      if (!gtin || !arquivo) return alert('Informe o GTIN e selecione uma foto PNG ou JPEG do rótulo.');
+      const format = arquivo.type === 'image/png' ? 'png' : 'jpg';
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(arquivo);
+      });
+      $('saida').textContent = 'Analisando foto do rótulo com Jev Images + Box...';
+      const res = await fetch(`/v1/produtos/${encodeURIComponent(gtin)}/analisar-rotulo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ format, dataBase64: dataUrl, data: $('simData').value.trim() }),
+      });
+      $('saida').textContent = JSON.stringify(await res.json(), null, 2);
+      await carregarSaude();
+      await carregarLista();
+    }
+
+    $('btnBuscar').onclick = carregarLista;
+    $('btnConsultar').onclick = consultarUm;
+    $('btnLoteDemo').onclick = testarLote;
+    $('btnAnalisarRotulo').onclick = analisarRotulo;
+    $('btnAprovarSel').onclick = aprovarSelecionados;
+    $('chkAll').onchange = (e) => document.querySelectorAll('.rowChk:not(:disabled)').forEach((c) => { c.checked = e.target.checked; });
+
+    carregarSaude();
+    carregarLista();
+  </script>
+</body>
+</html>

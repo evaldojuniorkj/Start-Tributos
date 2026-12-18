@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Start Tributos | Catálogo local</title>
+  <meta name="description" content="Protótipo local de catálogo e pesquisa fiscal por contexto, sem regras fiscais ativas.">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <a class="skip" href="#principal">Ir para o conteúdo</a>
+  <header class="masthead">
+    <div class="frame masthead-inner">
+      <a class="brand" href="#principal" aria-label="Start Tributos, início">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" width="24" height="24"><path d="M3 6v12m4-12v12m4-12v12m5-12v12m5-12v12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
+        <span>Start <strong>Tributos</strong></span>
+      </a>
+      <nav aria-label="Seções"><a href="#catalogo">Catálogo</a><a href="#consulta">Consulta fiscal</a></nav>
+      <span class="local-tag"><i></i> Ambiente local</span>
+    </div>
+  </header>
+
+  <main id="principal" class="frame">
+    <section class="hero" aria-labelledby="titulo">
+      <div class="hero-content">
+        <p class="eyebrow"><span aria-hidden="true">01</span> CATÁLOGO PARA CONVENIÊNCIA</p>
+        <h1 id="titulo">Do código de barras<br>à <em>consulta fiscal.</em></h1>
+        <p>Organize os produtos da sua loja, registre um preço sugerido e compare os três regimes sem misturar cadastro com regra fiscal.</p>
+      </div>
+      <div class="hero-ticket">
+        <span class="hero-ticket-caption">START TRIBUTOS / PROTÓTIPO</span>
+        <div class="barcode" aria-hidden="true"></div>
+        <div class="hero-ticket-footer"><span>Boa Vista · RR</span><span>LOCAL / 01</span></div>
+      </div>
+    </section>
+
+    <aside class="notice" aria-label="Limites do protótipo">
+      <span class="notice-icon" aria-hidden="true">i</span>
+      <div><strong>Dados fictícios. Nenhuma regra fiscal ativa.</strong><p>O catálogo fica neste navegador. Códigos e preços dos exemplos são ilustrativos. Não use este protótipo para emitir notas ou apurar tributos.</p></div>
+    </aside>
+    <p id="aviso-dados" class="message error" role="status" hidden></p>
+
+    <section id="catalogo" aria-labelledby="titulo-catalogo">
+      <div class="section-head">
+        <div><p class="kicker">01 / PRODUTOS</p><h2 id="titulo-catalogo">Catálogo</h2></div>
+        <a class="button light" href="#adicionar">+ Adicionar ou importar</a>
+      </div>
+      <div class="catalog-grid">
+        <article class="panel catalog-panel" aria-labelledby="titulo-busca">
+          <div class="catalog-tools">
+            <label for="busca" id="titulo-busca">Buscar produto</label>
+            <div class="search">
+              <svg viewBox="0 0 20 20" fill="none" width="19" height="19" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.3" stroke="currentColor" stroke-width="1.5"/><path d="m12.5 12.5 4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+              <input id="busca" type="search" spellcheck="false" placeholder="Nome, código de barras ou NCM" autocomplete="off">
+            </div>
+          </div>
+          <p class="list-caption" id="total" role="status"></p>
+          <div id="produtos" class="product-list"></div>
+        </article>
+        <aside class="panel details" aria-labelledby="titulo-detalhe">
+          <p class="kicker">FICHA DO PRODUTO</p>
+          <h3 id="titulo-detalhe">Selecione um produto</h3>
+          <div id="ficha" aria-live="polite"></div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="consulta" aria-labelledby="titulo-consulta">
+      <div class="section-head"><div><p class="kicker">02 / CONTEXTO</p><h2 id="titulo-consulta">Consulta fiscal</h2></div><span class="pill subtle">Modo demonstração</span></div>
+      <article class="panel compare-panel">
+        <p class="context-copy">Compare os regimes para o produto selecionado. Preencha todos os campos para descrever a operação. O protótipo não deduz códigos fiscais nem calcula tributos.</p>
+        <p class="context-product" id="produto-consulta">Nenhum produto selecionado no catálogo.</p>
+        <form id="contexto" class="fields context" autocomplete="off">
+          <label>Data da operação<input type="date" name="data" required></label>
+          <label>UF de origem<select name="ufOrigem" required><option value="">Selecione</option></select></label>
+          <label>UF de destino<select name="ufDestino" required><option value="">Selecione</option></select></label>
+          <label>Operação<select name="operacao" required><option value="">Selecione</option><option value="compra">Compra</option><option value="venda">Venda</option><option value="devolucao">Devolução</option><option value="transferencia">Transferência</option></select></label>
+          <label>Finalidade<select name="finalidade" required><option value="">Selecione</option><option value="revenda">Revenda</option><option value="consumo">Uso ou consumo</option><option value="ativo">Ativo imobilizado</option><option value="industrializacao">Industrialização</option></select></label>
+          <label>Perfil do destinatário<select name="perfilDestinatario" required><option value="">Selecione</option><option value="contribuinte">Contribuinte</option><option value="nao-contribuinte">Não contribuinte</option></select></label>
+          <label>Origem da mercadoria<select name="origemMercadoria" required><option value="">Selecione</option><option value="nacional">Nacional</option><option value="estrangeira">Estrangeira</option></select></label>
+        </form>
+        <div id="regimes" class="regime-grid" aria-live="polite"></div>
+      </article>
+    </section>
+
+    <section id="adicionar" aria-labelledby="titulo-adicionar">
+      <div class="section-head"><div><p class="kicker">03 / PREENCHIMENTO</p><h2 id="titulo-adicionar">Adicionar ao catálogo</h2></div></div>
+      <div class="intake-grid">
+        <article class="panel intake">
+          <h3>Novo produto</h3>
+          <p>Cadastre um exemplo fictício para testar a busca.</p>
+          <form id="novo-produto" autocomplete="off">
+            <div class="fields product-fields">
+              <label class="wide">Nome do produto<input name="nome" maxlength="180" required></label>
+              <label>GTIN <span>opcional</span><input name="gtin" inputmode="numeric" maxlength="14" spellcheck="false" placeholder="Preserve os zeros"></label>
+              <label>NCM <span>opcional</span><input name="ncm" inputmode="numeric" maxlength="10" spellcheck="false" placeholder="8 dígitos"></label>
+              <label>Unidade<input name="unidade" maxlength="24" required placeholder="Ex.: UN"></label>
+              <label>Fonte do cadastro<input name="fonte" maxlength="240" required placeholder="Ex.: Demonstração"></label>
+            </div>
+            <fieldset class="price-fields">
+              <legend>Preço sugerido <span>opcional</span></legend>
+              <p>Se informar um preço, indique também a fonte, o município e a data de referência.</p>
+              <div class="fields product-fields">
+                <label>Valor em centavos<input name="precoCentavos" type="number" min="1" max="999999999" step="1" placeholder="Ex.: 599 para R$ 5,99"></label>
+                <label>Data de referência<input name="precoData" type="date"></label>
+                <label>Fonte do preço<input name="precoFonte" maxlength="240" placeholder="Ex.: Preço fictício"></label>
+                <label>Município<input name="precoMunicipio" maxlength="100" placeholder="Ex.: Boa Vista (RR)"></label>
+              </div>
+            </fieldset>
+            <button class="button primary" type="submit">Salvar neste navegador</button>
+            <p id="resultado-produto" class="message" role="status" hidden></p>
+          </form>
+        </article>
+
+        <article class="panel intake">
+          <h3>Importar CSV</h3>
+          <p>Selecione um arquivo local ou cole o conteúdo. Mantenha o GTIN como texto, inclusive os zeros à esquerda.</p>
+          <label class="file-label" for="arquivo-csv">Arquivo CSV</label>
+          <input id="arquivo-csv" type="file" accept=".csv,text/csv,text/plain">
+          <label class="file-label" for="texto-csv">Conteúdo do CSV</label>
+          <textarea id="texto-csv" rows="6" spellcheck="false" placeholder="nome;gtin;ncm;unidade;fonte" aria-describedby="colunas-csv"></textarea>
+          <p id="colunas-csv" class="hint"><strong>Obrigatórias:</strong> <code>nome;unidade;fonte</code>. GTIN e NCM são opcionais. Para preço, use <code>precoCentavos;precoFonte;precoMunicipio;precoData</code> (data no formato AAAA-MM-DD).</p>
+          <div class="actions"><button id="prever-csv" class="button light" type="button">Ver prévia</button><button id="importar-csv" class="button primary" type="button" disabled>Importar válidos</button></div>
+          <p id="resultado-csv" class="message" role="status" hidden></p>
+          <div id="previa-csv"></div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="frame footer"><strong>Start Tributos</strong><span>Protótipo local · Boa Vista, Roraima</span><span>Sem emissão fiscal e sem envio de dados.</span></footer>
+</body>
+</html>
