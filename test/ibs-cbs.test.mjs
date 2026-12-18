@@ -34,6 +34,13 @@ test('padronizador respeita caixa maiúscula/título, acento, medida no fim e re
   const mantemCaixa = padronizarDescricao('RUFFLES CEBOLA SALSA 25X68G', 'UN', { caixa: 'maiuscula', removerCaixaCompra: false });
   assert.equal(mantemCaixa.nome, 'RUFFLES CEBOLA SALSA 25X68G');
   assert.equal(mantemCaixa.caixaRemovida, null);
+
+  const abreviacoes = padronizarDescricao('NECTAR.CAJU.VALLE 1.5 LITROS S/ACUCAR', 'UN');
+  assert.equal(abreviacoes.nome, 'NECTAR CAJU VALLE SEM ACUCAR 1.5L');
+  assert.equal(abreviacoes.medida, '1.5L');
+
+  const preposicoes = padronizarDescricao('BISC C.CHOC C/GOTAS P/CAFE S/LACTOSE 120GR', 'UN');
+  assert.equal(preposicoes.nome, 'BISCOITO COBERTURA CHOCOLATE COM GOTAS PARA CAFE SEM LACTOSE 120G');
 });
 
 test('motor IBS/CBS + IS separa casos determinísticos (combustível/tabaco/integral) de exceções Jev', () => {

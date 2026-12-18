@@ -18,15 +18,21 @@ const PREFIXOS_SEGUROS = [
 
 const SUBSTITUICOES_SEGURAS = [
   [/\s+-\s+/g, ' '],
+  [/\bC\.CHOC\b/gi, 'Cobertura Chocolate'],
+  // Pontuação colada entre palavras (ex.: NECTAR.CAJU -> NECTAR CAJU), preservando decimais (1.5L)
+  [/([A-Za-zÀ-ÿ])\.(?=[A-Za-zÀ-ÿ])/g, '$1 '],
   [/\bC\/G\b/gi, 'Com Gás'],
   [/\bS\/G\b/gi, 'Sem Gás'],
   [/\bS\/ACUCAR\b/gi, 'Sem Açúcar'],
   [/\bS\/AÇÚCAR\b/gi, 'Sem Açúcar'],
-  [/\bC\.CHOC\b/gi, 'Cobertura Chocolate'],
+  [/\bC\/\s*/gi, 'Com '],
+  [/\bS\/\s*/gi, 'Sem '],
+  [/\bP\/\s*/gi, 'Para '],
   [/\bLT\s+SLEEK\b/gi, 'Lata Sleek'],
   [/\bLT\b/gi, 'Lata'],
   [/\bTP\b/gi, 'Tetra Pak'],
   [/\bLN\b/gi, 'Long Neck'],
+  [/\b(\d+(?:[.,]\d+)?)\s*LITROS?\b/gi, '$1L'],
   [/\b(\d+(?:[.,]\d+)?)\s*ML\b/gi, '$1ml'],
   [/\b(\d+(?:[.,]\d+)?)\s*GR\b/gi, '$1g'],
   [/\b(\d+(?:[.,]\d+)?)\s*G\b/gi, '$1g'],
