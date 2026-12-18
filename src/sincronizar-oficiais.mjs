@@ -8,9 +8,29 @@ import { abrirBanco } from './banco.mjs';
 export const DIR_REFERENCIAS = new URL('../data/referencias/', import.meta.url).pathname;
 export const URL_BASE_RECEITA = 'https://piloto-cbs.tributos.gov.br/servico/calculadora-consumo/api/calculadora/dados-abertos';
 
-async function baixarJson(url) {
-  const res = await fetch(url, { headers: { Accept: 'application/json' } });
-  if (!res.ok) throw new Error(`Falha HTTP ${res.status} em ${url}`);
+// Capítulos/posições NCM legalmente elegíveis ao Imposto Seletivo (LC 214/2025, Art. 409):
+// bebidas açucaradas (2202), alcoólicas (2203-2208), tabaco (24), minerais (26/2709/2711) e veículos/embarcações/aeronaves (87/88/89).
+export function ehNcmCapituloIs(ncm) {
+  const c = String(ncm || '').replace(/\D/g, '');
+  if (c.length !== 8) return false;
+  return /^(220[2-8]|24|26|2709|2711|87|88|89)/.test(c);
+}
+
+async function baixarJson(url, fetchImpl = fetch) {
+  const res = await fetchImpl(url, { headers: { Accept: 'application/json' } });
+  const contentType = res.headers?.get?.('content-type') || '';
+  if (!res.ok) {
+    const err = new Error(`Falha HTTP ${res.status} em ${url}`);
+    err.status = res.status;
+    err.retryAfter = Number(res.headers?.get?.('retry-after')) || null;
+    throw err;
+  }
+  if (contentType && !contentType.includes('json')) {
+    const body = await res.text();
+    const err = new Error(`Resposta não-JSON (${contentType}) em ${url}`);
+    err.wafRejeitado = /request rejected/i.test(body);
+    throw err;
+  }
   return res.json();
 }
 
@@ -156,10 +176,19 @@ export function importarTabelasLocais(db, dir = DIR_REFERENCIAS, dataRef = '2026
   }
 }
 
-// Consulta /dados-abertos/ncm na Receita Federal só para os NCMs ainda não cacheados
-export async function enriquecerNcmsReceita(db, ncms, dataRef = '2026-12-18') {
+const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Consulta /dados-abertos/ncm na Receita Federal só para os NCMs ainda não cacheados.
+// Interrompe imediatamente se o WAF da Receita/Serpro rejeitar a conexão (HTTP 200 HTML "Request Rejected").
+export async function enriquecerNcmsReceita(db, ncms, dataRef = '2026-12-18', opcoes = {}) {
+  const intervaloMs = opcoes.intervaloMs ?? 1500;
+  const maxTentativas = opcoes.maxTentativas ?? 2;
+  const somenteCapitulosIs = opcoes.somenteCapitulosIs ?? false;
+  const fetchImpl = opcoes.fetchImpl ?? fetch;
+
   const unicos = [...new Set(ncms.map((n) => String(n || '').replace(/\D/g, '')).filter((n) => n.length === 8))];
-  const pendentes = unicos.filter((cod) => {
+  const elegiveis = somenteCapitulosIs ? unicos.filter(ehNcmCapituloIs) : unicos;
+  const pendentes = elegiveis.filter((cod) => {
     const row = db.prepare('SELECT consultado_receita_em FROM ncm_oficial WHERE codigo = ?').get(cod);
     return row && !row.consultado_receita_em;
   });
@@ -176,32 +205,64 @@ export async function enriquecerNcmsReceita(db, ncms, dataRef = '2026-12-18') {
 
   let consultados = 0;
   let erros = 0;
-  const agora = new Date().toISOString();
-  const CONCORRENCIA = 6;
-  let idx = 0;
+  let bloqueadoWaf = false;
+  const comImpostoSeletivo = [];
 
-  async function worker() {
-    while (idx < pendentes.length) {
-      const cod = pendentes[idx++];
+  for (let i = 0; i < pendentes.length; i++) {
+    const cod = pendentes[i];
+    if (i > 0 && intervaloMs > 0) await dormir(intervaloMs);
+
+    let ok = false;
+    for (let tent = 1; tent <= maxTentativas; tent++) {
       try {
-        const info = await baixarJson(`${URL_BASE_RECEITA}/ncm?ncm=${cod}&data=${dataRef}`);
+        const info = await baixarJson(`${URL_BASE_RECEITA}/ncm?ncm=${cod}&data=${dataRef}`, fetchImpl);
+        const ehIs = Boolean(info.tributadoPeloImpostoSeletivo);
         stmtUpd.run(
-          info.tributadoPeloImpostoSeletivo ? 1 : 0,
+          ehIs ? 1 : 0,
           info.temAliquotaAdValorem ? Number(info.aliquotaAdValorem ?? 0) : null,
           info.temAliquotaAdRem ? Number(info.aliquotaAdRem ?? 0) : null,
           info.unidade ?? null,
-          agora,
+          new Date().toISOString(),
           cod,
         );
         consultados++;
-      } catch {
-        erros++;
+        if (ehIs) comImpostoSeletivo.push(cod);
+        ok = true;
+        break;
+      } catch (err) {
+        if (err.wafRejeitado) {
+          bloqueadoWaf = true;
+          console.error(`WAF da Receita/Serpro rejeitou a consulta no NCM ${cod}; interrompendo para respeitar o limite.`);
+          break;
+        }
+        if ((err.status === 429 || err.status === 503) && tent < maxTentativas) {
+          const esperaMs = Math.max((err.retryAfter || 65) * 1000, 15000);
+          console.error(`Rate limit HTTP ${err.status} no NCM ${cod}; aguardando ${Math.round(esperaMs / 1000)}s...`);
+          await dormir(esperaMs);
+          continue;
+        }
+        break;
       }
+    }
+    if (bloqueadoWaf) {
+      erros += pendentes.length - i;
+      break;
+    }
+    if (!ok) erros++;
+    if ((i + 1) % 50 === 0 || i + 1 === pendentes.length) {
+      console.error(`Receita NCM: ${i + 1}/${pendentes.length} (consultados=${consultados}, IS=${comImpostoSeletivo.length}, erros=${erros})`);
     }
   }
 
-  await Promise.all(Array.from({ length: Math.min(CONCORRENCIA, pendentes.length) }, worker));
-  return { totalUnicos: unicos.length, consultadosAgora: consultados, jaEmCache: unicos.length - pendentes.length, erros };
+  return {
+    totalUnicos: unicos.length,
+    elegiveis: elegiveis.length,
+    consultadosAgora: consultados,
+    jaEmCache: elegiveis.length - pendentes.length,
+    comImpostoSeletivo,
+    bloqueadoWaf,
+    erros,
+  };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -209,10 +270,17 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const dataIdx = args.indexOf('--data');
   const dataRef = dataIdx >= 0 ? args[dataIdx + 1] : '2026-12-18';
   (async () => {
+    const db = abrirBanco();
+    if (args.includes('--enriquecer-ncms')) {
+      const somenteCapitulosIs = args.includes('--somente-is');
+      const ncms = db.prepare('SELECT DISTINCT ncm FROM produtos_catalogo WHERE ncm IS NOT NULL').all().map((r) => r.ncm);
+      const res = await enriquecerNcmsReceita(db, ncms, dataRef, { somenteCapitulosIs });
+      console.log(JSON.stringify(res, null, 2));
+      return;
+    }
     if (args.includes('--online')) {
       await baixarSnapshotsReceita(dataRef);
     }
-    const db = abrirBanco();
     const res = importarTabelasLocais(db, DIR_REFERENCIAS, dataRef);
     console.log('Tabelas oficiais carregadas:', res);
   })().catch((err) => {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { abrirBanco } from '../src/banco.mjs';
-import { DIR_REFERENCIAS, importarTabelasLocais } from '../src/sincronizar-oficiais.mjs';
+import { DIR_REFERENCIAS, ehNcmCapituloIs, enriquecerNcmsReceita, importarTabelasLocais } from '../src/sincronizar-oficiais.mjs';
 import { padronizarDescricao } from '../src/padronizador.mjs';
 import {
   analisarCandidatosNcm,
@@ -318,4 +318,34 @@ test('analisar-rotulo envia header TypeSafe-Danger-Zone-Images + Box e tira item
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('enriquecerNcmsReceita filtra capítulos do Imposto Seletivo e interrompe ao detectar WAF', async () => {
+  assert.equal(ehNcmCapituloIs('22041010'), true);
+  assert.equal(ehNcmCapituloIs('24022000'), true);
+  assert.equal(ehNcmCapituloIs('07133319'), false);
+
+  const db = criarBancoTeste();
+  let chamadas = 0;
+  const res = await enriquecerNcmsReceita(
+    db,
+    ['07133319', '22041010', '22060010'],
+    '2026-12-18',
+    {
+      somenteCapitulosIs: true,
+      intervaloMs: 0,
+      fetchImpl: async () => {
+        chamadas++;
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'text/html' }),
+          text: async () => '<html><head><title>Request Rejected</title></head></html>',
+        };
+      },
+    },
+  );
+  assert.equal(res.elegiveis, 2);
+  assert.equal(res.bloqueadoWaf, true);
+  assert.equal(chamadas, 1);
 });
