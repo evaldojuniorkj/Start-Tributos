@@ -170,6 +170,7 @@ export function criarServidorApi(db, opcoes = {}) {
         const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
         const rows = db.prepare(`
           SELECT p.gtin, p.codigo_origem, p.nome_padronizado, p.categoria, p.embalagem, p.medida, p.ncm,
+                 p.preco_sugerido_centavos, p.preco_observacoes, p.preco_uf,
                  e.cst_ibs_cbs, e.c_class_trib, e.sujeito_is_origem, e.status, e.motivo
             FROM produtos_catalogo p
             LEFT JOIN enquadramentos_ibs_cbs e ON e.produto_id = p.id

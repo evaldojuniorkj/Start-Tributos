@@ -83,8 +83,11 @@ test('API independente exige revisão fiscal para liberar emissão e valida CST/
   const db = criarBancoTeste();
   const agora = new Date().toISOString();
   const ins = db.prepare(`
-    INSERT INTO produtos_catalogo (gtin, codigo_origem, nome_original, nome_padronizado, categoria, embalagem, medida, ncm, criado_em, atualizado_em)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO produtos_catalogo (
+      gtin, codigo_origem, nome_original, nome_padronizado, categoria, embalagem, medida, ncm,
+      preco_sugerido_centavos, preco_min_centavos, preco_max_centavos, preco_observacoes, preco_uf, preco_data, preco_fonte,
+      criado_em, atualizado_em
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 600, 500, 700, 3, 'RR', '2026-12-18', 'Referência agregada', ?, ?)
   `).run('7894900010015', '000154', 'REFRI COCA COLA LT 350ML ORIGINAL', 'REFRIGERANTE COCA COLA ORIGINAL LATA 350ML', 'REFRIGERANTES', 'lata', '350ML', '22021000', agora, agora);
 
   db.prepare(`
@@ -149,6 +152,8 @@ test('API independente exige revisão fiscal para liberar emissão e valida CST/
     assert.equal(c2.status, 'revisado');
     assert.equal(c2.liberadoParaEmissao, true);
     assert.equal(c2.produto.nome, 'Refrigerante Coca Cola Original Lata 350ml');
+    assert.equal(c2.produto.precoSugerido.medianaCentavos, 600);
+    assert.equal(c2.produto.precoSugerido.observacoes, 3);
     assert.equal(c2.tributacao.ibsCbs.cClassTrib, '000001');
     assert.equal(c2.tributacao.impostoSeletivo.sujeitoNaOrigem, true);
     assert.equal(c2.tributacao.impostoSeletivo.aliquotaAdValoremOrigem, 10);

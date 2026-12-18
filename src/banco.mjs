@@ -78,6 +78,13 @@ export function garantirSchema(db) {
       embalagem TEXT NOT NULL DEFAULT 'nao_informada',
       medida TEXT,
       ncm TEXT,
+      preco_sugerido_centavos INTEGER,
+      preco_min_centavos INTEGER,
+      preco_max_centavos INTEGER,
+      preco_observacoes INTEGER NOT NULL DEFAULT 0,
+      preco_uf TEXT,
+      preco_data TEXT,
+      preco_fonte TEXT,
       atributos_json TEXT NOT NULL DEFAULT '{}',
       criado_em TEXT NOT NULL,
       atualizado_em TEXT NOT NULL
@@ -140,4 +147,19 @@ export function garantirSchema(db) {
       ultima_consulta_em TEXT NOT NULL
     );
   `);
+
+  // Migração aditiva segura para bancos SQLite já criados antes das colunas de preço sugerido
+  const cols = new Set(db.prepare('PRAGMA table_info(produtos_catalogo)').all().map((c) => c.name));
+  const novas = [
+    ['preco_sugerido_centavos', 'INTEGER'],
+    ['preco_min_centavos', 'INTEGER'],
+    ['preco_max_centavos', 'INTEGER'],
+    ['preco_observacoes', 'INTEGER NOT NULL DEFAULT 0'],
+    ['preco_uf', 'TEXT'],
+    ['preco_data', 'TEXT'],
+    ['preco_fonte', 'TEXT'],
+  ];
+  for (const [col, tipo] of novas) {
+    if (!cols.has(col)) db.exec(`ALTER TABLE produtos_catalogo ADD COLUMN ${col} ${tipo};`);
+  }
 }

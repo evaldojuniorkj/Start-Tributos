@@ -812,6 +812,20 @@ export function consultarTributacao(db, params = {}) {
   `).all(prod.id, data, data);
 
   const revisados = enqs.filter((e) => e.status === 'revisado');
+  const precoSugerido =
+    prod.preco_sugerido_centavos != null
+      ? {
+          medianaCentavos: prod.preco_sugerido_centavos,
+          minimoCentavos: prod.preco_min_centavos ?? prod.preco_sugerido_centavos,
+          maximoCentavos: prod.preco_max_centavos ?? prod.preco_sugerido_centavos,
+          observacoes: prod.preco_observacoes ?? 0,
+          uf: prod.preco_uf ?? null,
+          data: prod.preco_data ?? null,
+          fonte: prod.preco_fonte ?? null,
+          nota: 'Preço sugerido de referência (não é valor fiscal nem tabela oficial).',
+        }
+      : null;
+
   const produtoOut = {
     gtin: prod.gtin,
     nome: aplicarEstiloTexto(prod.nome_padronizado, estilo),
@@ -819,6 +833,7 @@ export function consultarTributacao(db, params = {}) {
     embalagem: prod.embalagem,
     medida: prod.medida,
     ncm: prod.ncm,
+    precoSugerido,
   };
 
   if (revisados.length > 1) {

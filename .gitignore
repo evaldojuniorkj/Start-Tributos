@@ -6,3 +6,4 @@ data/tributos.sqlite
 data/tributos.sqlite-*
 data/backups/
 data/piloto-express.json
+data/export-producao-gtins.json
