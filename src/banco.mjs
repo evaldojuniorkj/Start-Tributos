@@ -5,7 +5,8 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-export const CAMINHO_BANCO_PADRAO = new URL('../data/tributos.sqlite', import.meta.url).pathname;
+export const CAMINHO_BANCO_PADRAO =
+  process.env.START_TRIBUTOS_DB || new URL('../data/tributos.sqlite', import.meta.url).pathname;
 
 export function abrirBanco(caminho = CAMINHO_BANCO_PADRAO) {
   if (caminho !== ':memory:') {
@@ -13,6 +14,7 @@ export function abrirBanco(caminho = CAMINHO_BANCO_PADRAO) {
   }
   const db = new DatabaseSync(caminho);
   db.exec('PRAGMA foreign_keys = ON;');
+  db.exec('PRAGMA busy_timeout = 5000;');
   if (caminho !== ':memory:') {
     db.exec('PRAGMA journal_mode = WAL;');
   }

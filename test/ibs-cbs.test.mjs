@@ -144,6 +144,7 @@ test('API independente exige revisão fiscal para liberar emissão e valida CST/
         cstIbsCbs: '000',
         cClassTrib: '000001',
         sujeitoIsOrigem: true,
+        inicioVigencia: '2026-12-18',
         fonteUrl: 'https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp214.htm',
         revisadoPor: 'Evaldo',
       }),
