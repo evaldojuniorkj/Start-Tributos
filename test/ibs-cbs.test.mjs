@@ -350,3 +350,91 @@ test('enriquecerNcmsReceita filtra capítulos do Imposto Seletivo e interrompe a
   assert.equal(res.bloqueadoWaf, true);
   assert.equal(chamadas, 1);
 });
+
+test('documentação (/docs + /openapi.json), API keys gratuitas, cache LRU e rate limit anti-abuso', async () => {
+  const db = criarBancoTeste();
+  const server = criarServidorApi(db, { adminKey: 'admin-segredo', host: '127.0.0.1', maxReqAnonimoPorMinuto: 2 });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    // 1. Documentação pública (/docs e /openapi.json)
+    const docs = await fetch(`${base}/docs`);
+    assert.equal(docs.status, 200);
+    assert.match(await docs.text(), /Start Tributos — Documentação da API/);
+
+    const spec = await (await fetch(`${base}/openapi.json`)).json();
+    assert.equal(spec.openapi, '3.1.0');
+    assert.ok(spec.paths['/v1/consultar']);
+    assert.ok(spec.paths['/v1/consultar-lote']);
+
+    // 2. Consulta unitária anônima funciona, usa cache e aplica rate limit (2/min no teste)
+    const r1 = await fetch(`${base}/v1/consultar`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ncm: '27101259', data: '2026-12-18' }),
+    });
+    assert.equal(r1.status, 200);
+    assert.equal(r1.headers.get('x-cache'), 'MISS');
+    assert.equal(r1.headers.get('x-ratelimit-limit'), '2');
+
+    const r2 = await fetch(`${base}/v1/consultar`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ncm: '27101259', data: '2026-12-18' }),
+    });
+    assert.equal(r2.status, 200);
+    assert.equal(r2.headers.get('x-cache'), 'HIT');
+
+    const r3 = await fetch(`${base}/v1/consultar`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ncm: '27101259', data: '2026-12-18' }),
+    });
+    assert.equal(r3.status, 429);
+    assert.ok(Number(r3.headers.get('retry-after')) >= 1);
+
+    // 3. Listagem do catálogo e consulta em lote exigem autenticação em modo protegido
+    const prodSemAuth = await fetch(`${base}/v1/produtos`);
+    assert.equal(prodSemAuth.status, 401);
+
+    const loteSemChave = await fetch(`${base}/v1/consultar-lote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ itens: [{ produtoId: '1', ncm: '27101259' }] }),
+    });
+    assert.equal(loteSemChave.status, 401);
+
+    // 4. Admin gera chave gratuita st_live_... -> libera lote e limite próprio -> revogar bloqueia
+    const criadaResp = await fetch(`${base}/v1/chaves`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer admin-segredo' },
+      body: JSON.stringify({ nome: 'Start-Loja Teste', limitePorMinuto: 180 }),
+    });
+    assert.equal(criadaResp.status, 201);
+    const criada = await criadaResp.json();
+    assert.match(criada.chave, /^st_live_[0-9a-f]{32}$/);
+
+    const loteComChave = await fetch(`${base}/v1/consultar-lote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-API-Key': criada.chave },
+      body: JSON.stringify({ itens: [{ produtoId: '1', ncm: '27101259' }] }),
+    });
+    assert.equal(loteComChave.status, 200);
+    assert.equal(loteComChave.headers.get('x-ratelimit-limit'), '180');
+
+    const rev = await fetch(`${base}/v1/chaves/${criada.id}/revogar`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer admin-segredo' },
+    });
+    assert.equal(rev.status, 200);
+
+    const aposRevogar = await fetch(`${base}/v1/consultar-lote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-API-Key': criada.chave },
+      body: JSON.stringify({ itens: [{ produtoId: '1', ncm: '27101259' }] }),
+    });
+    assert.equal(aposRevogar.status, 401);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

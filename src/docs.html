@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Documentação — Start Tributos API (IBS / CBS / IS)</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --line:#334155; --txt:#e2e8f0; --muted:#94a3b8; --acc:#38bdf8; --ok:#22c55e; --warn:#f59e0b; }
+    * { box-sizing: border-box; }
+    body { margin:0; font:14px/1.55 system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--txt); padding:24px 16px 48px; }
+    .wrap { max-width:980px; margin:0 auto; }
+    header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; margin-bottom:20px; border-bottom:1px solid var(--line); padding-bottom:16px; }
+    h1 { margin:0; font-size:22px; }
+    h2 { margin:24px 0 10px; font-size:17px; color:var(--acc); }
+    h3 { margin:16px 0 8px; font-size:14.5px; }
+    p, li { color:var(--txt); }
+    .muted { color:var(--muted); }
+    .nav { display:flex; gap:10px; flex-wrap:wrap; }
+    .nav a { color:var(--acc); text-decoration:none; border:1px solid var(--line); padding:6px 11px; border-radius:7px; font-weight:600; font-size:13px; background:var(--card); }
+    .nav a:hover { border-color:var(--acc); }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:14px; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px; }
+    .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; margin-right:6px; }
+    .b-get { background:#14532d; color:#86efac; }
+    .b-post { background:#1e3a8a; color:#93c5fd; }
+    .b-free { background:#0c4a6e; color:#7dd3fc; }
+    .b-key { background:#78350f; color:#fcd34d; }
+    code { background:#0b1220; border:1px solid #263348; padding:1px 5px; border-radius:5px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px; }
+    pre { background:#0b1220; border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace; margin:8px 0 0; }
+    table { width:100%; border-collapse:collapse; font-size:13px; margin-top:8px; }
+    th, td { text-align:left; padding:8px; border-bottom:1px solid var(--line); vertical-align:top; }
+    th { color:var(--muted); }
+    .bar { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+    input, select, button { background:#0b1220; color:var(--txt); border:1px solid var(--line); border-radius:6px; padding:8px 10px; font:inherit; }
+    button { background:#0284c7; border-color:#0284c7; color:#fff; cursor:pointer; font-weight:600; }
+    button.sec { background:#1e293b; border-color:var(--line); color:var(--txt); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Start Tributos — Documentação da API</h1>
+        <div class="muted">Consulta gratuita de IBS, CBS e Imposto Seletivo (LC 214/2025) por GTIN/EAN ou NCM</div>
+      </div>
+      <nav class="nav">
+        <a href="/openapi.json" target="_blank">OpenAPI 3.1 (JSON)</a>
+        <a href="/health" target="_blank">Status (/health)</a>
+        <a href="/painel">Painel Fiscal</a>
+      </nav>
+    </header>
+
+    <section class="grid">
+      <div class="card">
+        <span class="badge b-free">GRATUITO • SEM CHAVE</span>
+        <h3>Consulta Unitária</h3>
+        <p class="muted">Use <code>POST /v1/consultar</code> e <code>GET /v1/tabelas/classtrib</code> direto, sem cadastro.</p>
+        <ul>
+          <li>Limite: <b>30 req/min por IP</b></li>
+          <li>Cache automático em memória + headers <code>X-RateLimit-*</code></li>
+        </ul>
+      </div>
+      <div class="card">
+        <span class="badge b-key">GRATUITO • COM CHAVE</span>
+        <h3>Sistemas e Consulta em Lote</h3>
+        <p class="muted">Para ERPs, PDVs e <code>POST /v1/consultar-lote</code> (até <b>200 itens/chamada</b>).</p>
+        <ul>
+          <li>Header: <code>X-API-Key: st_live_...</code> ou <code>Authorization: Bearer st_live_...</code></li>
+          <li>Limite padrão: <b>180 req/min por chave</b> (ajustável por parceiro)</li>
+        </ul>
+      </div>
+      <div class="card">
+        <span class="badge b-get">CONFORMIDADE</span>
+        <h3>Segurança Fiscal</h3>
+        <p class="muted">A API nunca inventa regra nem libera emissão automática sem conferência.</p>
+        <ul>
+          <li>Só emite direto quando <code>liberadoParaEmissao: true</code> (<code>status: "revisado"</code>).</li>
+          <li>GTIN não encontrado entra automaticamente na fila de curadoria.</li>
+        </ul>
+      </div>
+    </section>
+
+    <h2>1. Endpoints disponíveis</h2>
+    <div class="card">
+      <table>
+        <thead>
+          <tr><th>Rota</th><th>Acesso</th><th>Uso</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="badge b-get">GET</span><code>/health</code></td>
+            <td>Público</td>
+            <td>Status do serviço, datas das tabelas oficiais e contadores.</td>
+          </tr>
+          <tr>
+            <td><span class="badge b-post">POST</span><code>/v1/consultar</code></td>
+            <td>Público (30/min) ou <code>X-API-Key</code> (180+/min)</td>
+            <td>Consulta 1 produto por <code>gtin</code> ou <code>ncm</code> com cálculo efetivo por regime e UF.</td>
+          </tr>
+          <tr>
+            <td><span class="badge b-post">POST</span><code>/v1/consultar-lote</code></td>
+            <td><code>X-API-Key: st_live_...</code></td>
+            <td>Audita até 200 itens em 1 chamada, devolvendo divergências por campo (NCM, descrição, IBS/CBS, IS).</td>
+          </tr>
+          <tr>
+            <td><span class="badge b-get">GET</span><code>/v1/tabelas/classtrib</code></td>
+            <td>Público (30/min) ou <code>X-API-Key</code></td>
+            <td>Pesquisa na tabela oficial <code>CST</code> / <code>cClassTrib</code> da Receita Federal (<code>?cst=200&amp;q=higiene</code>).</td>
+          </tr>
+          <tr>
+            <td><span class="badge b-get">GET</span><code>/openapi.json</code></td>
+            <td>Público</td>
+            <td>Contrato OpenAPI 3.1 para importar no Postman, Insomnia ou geradores de SDK.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2>2. Testar agora (ao vivo)</h2>
+    <div class="card">
+      <div class="bar">
+        <input id="tGtin" value="7894900010015" placeholder="GTIN (ex.: 7894900010015)" style="flex:1;min-width:170px" />
+        <input id="tNcm" value="" placeholder="ou NCM (8 dígitos)" style="width:150px" />
+        <select id="tRegime">
+          <option value="simples_nacional">simples_nacional</option>
+          <option value="simples_regular">simples_regular</option>
+          <option value="lucro_presumido">lucro_presumido</option>
+          <option value="lucro_real">lucro_real</option>
+        </select>
+        <input id="tUf" value="RR" style="width:65px" />
+        <input id="tKey" type="password" placeholder="X-API-Key opcional (st_live_...)" style="flex:1;min-width:190px" />
+        <button id="btnTestar">Enviar POST /v1/consultar</button>
+      </div>
+      <div id="metaResp" class="muted" style="margin-top:8px;font-size:12px"></div>
+      <pre id="outResp">Clique em "Enviar POST /v1/consultar" para ver o retorno real da API.</pre>
+    </div>
+
+    <h2>3. Exemplos prontos de integração</h2>
+    <div class="card">
+      <h3>cURL (consulta unitária gratuita)</h3>
+      <pre id="exCurl"></pre>
+
+      <h3>cURL (auditoria em lote com chave gratuita)</h3>
+      <pre id="exLote"></pre>
+
+      <h3>JavaScript / Node (fetch com tratamento de rate limit 429)</h3>
+      <pre id="exJs"></pre>
+    </div>
+
+    <h2>4. Regimes suportados e códigos de resposta</h2>
+    <div class="card">
+      <table>
+        <thead>
+          <tr><th>Regime (<code>regime</code>)</th><th>Destaca IBS/CBS por fora?</th><th>Observação</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>simples_nacional</code></td><td>Não (recolhe no DAS)</td><td>Usa enquadramento para conferência e transição; devolve alíquotas de referência.</td></tr>
+          <tr><td><code>simples_regular</code></td><td>Sim</td><td>Optante pelo Simples que recolhe IBS/CBS por fora para transferir crédito integral.</td></tr>
+          <tr><td><code>lucro_presumido</code></td><td>Sim</td><td>Aplica reduções oficiais da LC 214/2025 conforme <code>cClassTrib</code>.</td></tr>
+          <tr><td><code>lucro_real</code></td><td>Sim</td><td>Aplica reduções oficiais + indica apropriação de crédito IBS/CBS.</td></tr>
+        </tbody>
+      </table>
+      <p class="muted" style="margin:12px 0 0">
+        <b>Boas práticas contra bloqueios (HTTP 429):</b> faça cache local por GTIN + data por pelo menos 6–24h no seu ERP, use <code>/v1/consultar-lote</code> (até 200 itens) em vez de disparar centenas de chamadas simultâneas e respeite o header <code>Retry-After</code> quando receber <code>429</code>.
+      </p>
+    </div>
+  </div>
+
+  <script>
+    const base = window.location.origin;
+    const $ = (id) => document.getElementById(id);
+
+    $('exCurl').textContent =
+`curl -X POST ${base}/v1/consultar \\
+  -H "Content-Type: application/json" \\
+  -d '{"gtin":"7894900010015","regime":"simples_nacional","uf":"RR"}'`;
+
+    $('exLote').textContent =
+`curl -X POST ${base}/v1/consultar-lote \\
+  -H "Content-Type: application/json" \\
+  -H "X-API-Key: st_live_SUA_CHAVE_GRATUITA" \\
+  -d '{
+    "filial": { "uf": "RR", "regime": "simples_nacional" },
+    "itens": [
+      { "produtoId": "1", "gtin": "7894900010015", "ncmAtual": "22021000" },
+      { "produtoId": "2", "ncm": "27101259" }
+    ]
+  }'`;
+
+    $('exJs').textContent =
+`const res = await fetch("${base}/v1/consultar", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    // Opcional na consulta unitária; obrigatório no /v1/consultar-lote:
+    // "X-API-Key": "st_live_SUA_CHAVE_GRATUITA",
+  },
+  body: JSON.stringify({ gtin: "7894900010015", regime: "lucro_real", uf: "RR" }),
+});
+if (res.status === 429) {
+  const esperarSeg = Number(res.headers.get("Retry-After") || 60);
+  throw new Error(\`Rate limit atingido; aguarde \${esperarSeg}s\`);
+}
+const dados = await res.json();`;
+
+    $('btnTestar').onclick = async () => {
+      const headers = { 'Content-Type': 'application/json' };
+      const key = $('tKey').value.trim();
+      if (key) headers['X-API-Key'] = key;
+      const payload = { regime: $('tRegime').value, uf: $('tUf').value.trim() || 'RR' };
+      if ($('tGtin').value.trim()) payload.gtin = $('tGtin').value.trim();
+      if ($('tNcm').value.trim()) payload.ncm = $('tNcm').value.trim();
+
+      const t0 = performance.now();
+      const res = await fetch('/v1/consultar', { method: 'POST', headers, body: JSON.stringify(payload) });
+      const ms = Math.round(performance.now() - t0);
+      const lim = res.headers.get('X-RateLimit-Limit') || '-';
+      const rem = res.headers.get('X-RateLimit-Remaining') || '-';
+      const cache = res.headers.get('X-Cache') || '-';
+      $('metaResp').textContent = `HTTP ${res.status} • ${ms}ms • RateLimit: ${rem}/${lim} restantes • Cache: ${cache}`;
+      $('outResp').textContent = JSON.stringify(await res.json(), null, 2);
+    };
+  </script>
+</body>
+</html>

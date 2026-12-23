@@ -1,19 +1,29 @@
-// API HTTP pública e independente do Start Tributos (IBS/CBS + Imposto Seletivo — estilo IMendes).
-// Leitura/consulta é pública (CORS + rate limit); rotas de revisão exigem Bearer START_TRIBUTOS_ADMIN_KEY
-// sempre que a chave estiver definida ou quando o servidor escutar fora de 127.0.0.1.
+// API HTTP gratuita e blindada do Start Tributos (IBS/CBS + Imposto Seletivo — LC 214/2025).
+//
+// Faixas de acesso quando START_TRIBUTOS_ADMIN_KEY está definida (ou HOST != 127.0.0.1):
+//   - Público (sem chave): /health, /docs, /openapi.json, /painel, POST /v1/consultar e GET /v1/tabelas/classtrib (30 req/min por IP + cache LRU)
+//   - Chave gratuita de sistema (`X-API-Key: st_live_...` ou `Bearer st_live_...`): POST /v1/consultar-lote (até 200 itens) + limite maior (180+ req/min)
+//   - Admin (`Bearer START_TRIBUTOS_ADMIN_KEY`): /v1/produtos, /v1/curadoria, /v1/chaves, revisão, aprovação e /analisar-rotulo
 //
 // Uso:
 //   HOST=127.0.0.1 PORT=4320 node src/api.mjs
-//   HOST=0.0.0.0 PORT=4320 START_TRIBUTOS_ADMIN_KEY=... node src/api.mjs
+//   HOST=127.0.0.1 PORT=4320 START_TRIBUTOS_ADMIN_KEY=... node src/api.mjs
 
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { abrirBanco } from './banco.mjs';
 import { consultarTributacao, consultarLote, revisarEnquadramento, aprovarLote, analisarRotuloPorImagem } from './motor-ibs-cbs.mjs';
 import { aplicarEstiloTexto, OPCOES_PADRAO } from './padronizador.mjs';
+import { gerarOpenApi } from './openapi.mjs';
 
 const PAINEL_URL = new URL('./painel.html', import.meta.url);
+const DOCS_URL = new URL('./docs.html', import.meta.url);
+const MAX_ITENS_LOTE = 200;
+
+function sha256Hex(texto) {
+  return createHash('sha256').update(texto, 'utf8').digest('hex');
+}
 
 function tokenConfere(recebido, esperado) {
   if (!recebido || !esperado) return false;
@@ -22,19 +32,130 @@ function tokenConfere(recebido, esperado) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-// shortcut: rate limit em memória por IP (120 req/min), mover para Caddy/Redis quando escalar para várias instâncias.
-function criarRateLimiter(maxPorMinuto = 120) {
+function ehLoopback(addr = '') {
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+// Só confia em X-Real-Ip / X-Forwarded-For quando a conexão veio do proxy reverso local (Caddy).
+function extrairIpCliente(req) {
+  const remoto = req.socket?.remoteAddress || '127.0.0.1';
+  if (ehLoopback(remoto)) {
+    const realIp = String(req.headers['x-real-ip'] || '').trim();
+    if (realIp) return realIp;
+    const xff = String(req.headers['x-forwarded-for'] || '').trim();
+    if (xff) {
+      const partes = xff.split(',').map((s) => s.trim()).filter(Boolean);
+      if (partes.length) return partes[partes.length - 1];
+    }
+  }
+  return remoto;
+}
+
+function extrairCredencial(req) {
+  const xKey = String(req.headers['x-api-key'] || '').trim();
+  if (xKey) return xKey;
+  const auth = String(req.headers.authorization || '').trim();
+  if (auth.startsWith('Bearer ')) return auth.slice(7).trim();
+  return '';
+}
+
+// Rate limiter em memória com limite máximo de chaves (anti-OOM contra ataque de IPs rotativos).
+// shortcut: estado em memória por processo; mover para Redis se escalar para múltiplas instâncias.
+function criarRateLimiter(maxChavesMemoria = 10_000) {
   const janelas = new Map();
-  return (ip) => {
+  let ultimaLimpeza = Date.now();
+
+  function limparExpirados(agora) {
+    for (const [k, v] of janelas) {
+      if (agora - v.inicio >= 60_000) janelas.delete(k);
+    }
+    while (janelas.size > maxChavesMemoria) {
+      const primeira = janelas.keys().next().value;
+      if (primeira === undefined) break;
+      janelas.delete(primeira);
+    }
+    ultimaLimpeza = agora;
+  }
+
+  return (chave, limite) => {
     const agora = Date.now();
-    const reg = janelas.get(ip);
-    if (!reg || agora - reg.inicio > 60_000) {
-      janelas.set(ip, { inicio: agora, n: 1 });
-      return true;
+    if (agora - ultimaLimpeza > 30_000 || janelas.size >= maxChavesMemoria) {
+      limparExpirados(agora);
+    }
+    const reg = janelas.get(chave);
+    if (!reg || agora - reg.inicio >= 60_000) {
+      janelas.set(chave, { inicio: agora, n: 1 });
+      return { permitido: true, limite, restante: Math.max(0, limite - 1), resetSegundos: 60 };
     }
     reg.n++;
-    return reg.n <= maxPorMinuto;
+    const resetSegundos = Math.max(1, Math.ceil((60_000 - (agora - reg.inicio)) / 1000));
+    return {
+      permitido: reg.n <= limite,
+      limite,
+      restante: Math.max(0, limite - reg.n),
+      resetSegundos,
+    };
   };
+}
+
+// Cache LRU simples para consultas repetidas (reduz carga no SQLite sob picos).
+function criarCacheConsulta(maxItens = 1000, ttlMs = 60_000) {
+  const mapa = new Map();
+  return {
+    get(chave) {
+      const item = mapa.get(chave);
+      if (!item) return null;
+      if (Date.now() > item.expiraEm) {
+        mapa.delete(chave);
+        return null;
+      }
+      mapa.delete(chave);
+      mapa.set(chave, item);
+      return item.valor;
+    },
+    set(chave, valor) {
+      if (mapa.has(chave)) mapa.delete(chave);
+      mapa.set(chave, { valor, expiraEm: Date.now() + ttlMs });
+      while (mapa.size > maxItens) {
+        const maisAntiga = mapa.keys().next().value;
+        if (maisAntiga === undefined) break;
+        mapa.delete(maisAntiga);
+      }
+    },
+    limpar() {
+      mapa.clear();
+    },
+  };
+}
+
+export function criarChaveApi(db, { nome, limitePorMinuto = 180 }) {
+  const nomeLimpo = String(nome || '').trim().slice(0, 80);
+  if (!nomeLimpo) throw new Error('Informe um nome para a chave (ex.: Start-Loja).');
+  const limite = Math.min(2000, Math.max(30, Number(limitePorMinuto) || 180));
+  const segredo = `st_live_${randomBytes(16).toString('hex')}`;
+  const prefixo = segredo.slice(0, 14);
+  const hash = sha256Hex(segredo);
+  const agora = new Date().toISOString();
+  const info = db.prepare(`
+    INSERT INTO api_keys (nome, prefixo, hash_sha256, limite_por_minuto, ativo, total_consultas, criado_em)
+    VALUES (?, ?, ?, ?, 1, 0, ?)
+  `).run(nomeLimpo, prefixo, hash, limite, agora);
+  return {
+    id: Number(info.lastInsertRowid),
+    nome: nomeLimpo,
+    prefixo,
+    limitePorMinuto: limite,
+    chave: segredo, // exibida apenas uma vez na criação
+    criadoEm: agora,
+  };
+}
+
+function validarChaveCliente(db, token) {
+  if (!token || !token.startsWith('st_live_')) return null;
+  const row = db.prepare('SELECT id, nome, prefixo, limite_por_minuto, ativo FROM api_keys WHERE hash_sha256 = ?').get(sha256Hex(token));
+  if (!row || !row.ativo) return null;
+  db.prepare('UPDATE api_keys SET total_consultas = total_consultas + 1, ultimo_uso_em = ? WHERE id = ?').run(new Date().toISOString(), row.id);
+  return row;
 }
 
 async function lerJsonBody(req, limiteBytes = 64 * 1024) {
@@ -59,12 +180,14 @@ export function criarServidorApi(db, opcoes = {}) {
   const hostBind = opcoes.host ?? process.env.HOST ?? '127.0.0.1';
   const corsOrigem = opcoes.corsOrigem ?? process.env.CORS_ORIGEM ?? '*';
   const exigirAuthEscrita = Boolean(adminKey) || (hostBind !== '127.0.0.1' && hostBind !== 'localhost');
-  const permitirIp = criarRateLimiter(opcoes.maxReqPorMinuto ?? 120);
+  const limiteAnonimo = opcoes.maxReqAnonimoPorMinuto ?? Number(process.env.RATE_LIMIT_ANONIMO ?? 30);
+  const checarLimite = criarRateLimiter();
+  const cacheConsulta = criarCacheConsulta(1000, 60_000);
 
   const corsHeaders = {
     'Access-Control-Allow-Origin': corsOrigem,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-API-Key',
   };
   const jsonHeaders = {
     ...corsHeaders,
@@ -73,43 +196,92 @@ export function criarServidorApi(db, opcoes = {}) {
     'X-Content-Type-Options': 'nosniff',
   };
 
-  function enviarJson(res, status, corpo) {
+  function enviarJson(res, status, corpo, extras = {}) {
     const buf = Buffer.from(JSON.stringify(corpo, null, 2), 'utf8');
-    res.writeHead(status, { ...jsonHeaders, 'Content-Length': buf.length });
+    res.writeHead(status, { ...jsonHeaders, ...extras, 'Content-Length': buf.length });
     res.end(buf);
+  }
+
+  function ehAdmin(req) {
+    if (!exigirAuthEscrita) return true;
+    if (!adminKey) return false;
+    return tokenConfere(extrairCredencial(req), adminKey);
   }
 
   function verificarAdmin(req, res) {
     if (!exigirAuthEscrita) return true;
     if (!adminKey) {
-      enviarJson(res, 503, { erro: 'START_TRIBUTOS_ADMIN_KEY não configurada para rotas de revisão em modo público.' });
+      enviarJson(res, 503, { erro: 'START_TRIBUTOS_ADMIN_KEY não configurada para rotas administrativas.' });
       return false;
     }
-    const auth = String(req.headers.authorization || '');
-    const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-    if (!tokenConfere(token, adminKey)) {
+    if (!ehAdmin(req)) {
       enviarJson(res, 401, { erro: 'Autorização de revisor fiscal obrigatória.' });
       return false;
     }
     return true;
   }
 
-  return createServer(async (req, res) => {
+  function aplicarRateLimit(req, res, { exigirChave = false } = {}) {
+    const credencial = extrairCredencial(req);
+    const isAdmin = Boolean(adminKey) && tokenConfere(credencial, adminKey);
+    if (isAdmin) {
+      return { ok: true, headers: { 'X-RateLimit-Limit': 'unlimited', 'X-RateLimit-Remaining': 'unlimited' }, identidade: 'admin' };
+    }
+
+    const chaveCliente = validarChaveCliente(db, credencial);
+    if (exigirChave && exigirAuthEscrita && !chaveCliente) {
+      enviarJson(res, 401, {
+        erro: 'Chave de API gratuita obrigatória para consulta em lote. Envie X-API-Key: st_live_... (veja /docs).',
+      });
+      return { ok: false };
+    }
+
+    const ip = extrairIpCliente(req);
+    const bucket = chaveCliente ? `key:${chaveCliente.id}` : `ip:${ip}`;
+    const limite = chaveCliente ? chaveCliente.limite_por_minuto : limiteAnonimo;
+    const rl = checarLimite(bucket, limite);
+    const headers = {
+      'X-RateLimit-Limit': String(rl.limite),
+      'X-RateLimit-Remaining': String(rl.restante),
+    };
+    if (!rl.permitido) {
+      enviarJson(
+        res,
+        429,
+        {
+          erro: chaveCliente
+            ? `Limite da chave (${rl.limite} req/min) excedido. Aguarde ${rl.resetSegundos}s.`
+            : `Limite gratuito sem chave (${rl.limite} req/min por IP) excedido. Aguarde ${rl.resetSegundos}s ou use uma chave gratuita (veja /docs).`,
+        },
+        { ...headers, 'Retry-After': String(rl.resetSegundos) },
+      );
+      return { ok: false };
+    }
+    return { ok: true, headers, identidade: bucket };
+  }
+
+  const server = createServer(async (req, res) => {
     try {
       if (req.method === 'OPTIONS') {
         res.writeHead(204, corsHeaders);
         return res.end();
       }
 
-      const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'local').split(',')[0].trim();
-      if (!permitirIp(ip)) {
-        return enviarJson(res, 429, { erro: 'Limite de requisições por minuto excedido. Tente novamente em instantes.' });
-      }
-
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
       const path = url.pathname;
 
-      if (req.method === 'GET' && (path === '/' || path === '/painel')) {
+      if (req.method === 'GET' && (path === '/' || path === '/docs')) {
+        const html = await readFile(DOCS_URL);
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'public, max-age=300',
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Length': html.length,
+        });
+        return res.end(html);
+      }
+
+      if (req.method === 'GET' && path === '/painel') {
         const html = await readFile(PAINEL_URL);
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
@@ -118,6 +290,12 @@ export function criarServidorApi(db, opcoes = {}) {
           'Content-Length': html.length,
         });
         return res.end(html);
+      }
+
+      if (req.method === 'GET' && path === '/openapi.json') {
+        const proto = String(req.headers['x-forwarded-proto'] || 'https');
+        const hostHeader = String(req.headers.host || 'tributos.startxsistemas.com.br');
+        return enviarJson(res, 200, gerarOpenApi(`${proto}://${hostHeader}`), { 'Cache-Control': 'public, max-age=300' });
       }
 
       if (req.method === 'GET' && path === '/health') {
@@ -130,6 +308,13 @@ export function criarServidorApi(db, opcoes = {}) {
           servico: 'start-tributos-api',
           publica: true,
           escritaProtegida: exigirAuthEscrita,
+          docs: '/docs',
+          openapi: '/openapi.json',
+          limites: {
+            anonimoReqPorMinuto: limiteAnonimo,
+            loteMaxItens: MAX_ITENS_LOTE,
+            loteExigeChaveGratuita: exigirAuthEscrita,
+          },
           tabelasOficiais: metas,
           totalProdutos,
           filas,
@@ -138,6 +323,8 @@ export function criarServidorApi(db, opcoes = {}) {
       }
 
       if (req.method === 'GET' && path === '/v1/tabelas/classtrib') {
+        const rl = aplicarRateLimit(req, res);
+        if (!rl.ok) return;
         const cst = url.searchParams.get('cst');
         const q = url.searchParams.get('q');
         const lim = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 50)));
@@ -151,10 +338,50 @@ export function criarServidorApi(db, opcoes = {}) {
                  reducao_ibs_uf, reducao_ibs_mun, reducao_cbs, tipo_aliquota
             FROM classtrib_ibs_cbs ${where} ORDER BY codigo LIMIT ?
         `).all(...vals, lim);
-        return enviarJson(res, 200, { total: itens.length, itens });
+        return enviarJson(res, 200, { total: itens.length, itens }, { ...rl.headers, 'Cache-Control': 'public, max-age=300' });
       }
 
+      if (req.method === 'POST' && path === '/v1/consultar') {
+        const rl = aplicarRateLimit(req, res);
+        if (!rl.ok) return;
+        const body = await lerJsonBody(req, 32 * 1024);
+        const chaveCache = JSON.stringify([body.gtin || '', body.ncm || '', body.regime || 'simples_nacional', body.uf || 'RR', body.data || '', body.caixa || 'maiuscula']);
+        const emCache = cacheConsulta.get(chaveCache);
+        if (emCache) {
+          return enviarJson(res, emCache.httpStatus, emCache.resultado, {
+            ...rl.headers,
+            'X-Cache': 'HIT',
+            'Cache-Control': 'public, max-age=60',
+          });
+        }
+        const resultado = consultarTributacao(db, body);
+        const httpStatus = resultado.status === 'incompleto' ? 400 : resultado.status === 'nao_encontrado' ? 404 : 200;
+        if (httpStatus === 200) cacheConsulta.set(chaveCache, { httpStatus, resultado });
+        return enviarJson(res, httpStatus, resultado, {
+          ...rl.headers,
+          'X-Cache': 'MISS',
+          'Cache-Control': httpStatus === 200 ? 'public, max-age=60' : 'no-store',
+        });
+      }
+
+      if (req.method === 'POST' && path === '/v1/consultar-lote') {
+        const rl = aplicarRateLimit(req, res, { exigirChave: true });
+        if (!rl.ok) return;
+        const body = await lerJsonBody(req, 256 * 1024);
+        if (Array.isArray(body.itens) && body.itens.length > MAX_ITENS_LOTE) {
+          return enviarJson(res, 400, { erro: `Máximo de ${MAX_ITENS_LOTE} itens por chamada em /v1/consultar-lote.` }, rl.headers);
+        }
+        try {
+          return enviarJson(res, 200, consultarLote(db, body), rl.headers);
+        } catch (err) {
+          return enviarJson(res, 400, { erro: err.message }, rl.headers);
+        }
+      }
+
+      // --- Rotas administrativas (exigem Bearer START_TRIBUTOS_ADMIN_KEY em produção) ---
+
       if (req.method === 'GET' && path === '/v1/produtos') {
+        if (!verificarAdmin(req, res)) return;
         const busca = (url.searchParams.get('busca') || '').trim();
         const status = (url.searchParams.get('status') || '').trim();
         const caixa = url.searchParams.get('caixa') || 'maiuscula';
@@ -184,31 +411,46 @@ export function criarServidorApi(db, opcoes = {}) {
       }
 
       if (req.method === 'GET' && path === '/v1/curadoria') {
+        if (!verificarAdmin(req, res)) return;
         const itens = db.prepare('SELECT * FROM fila_curadoria_gtin ORDER BY consultas DESC, ultima_consulta_em DESC LIMIT 100').all();
         return enviarJson(res, 200, { total: itens.length, itens });
       }
 
-      if (req.method === 'POST' && path === '/v1/consultar') {
-        const body = await lerJsonBody(req);
-        const resultado = consultarTributacao(db, body);
-        const httpStatus = resultado.status === 'incompleto' ? 400 : resultado.status === 'nao_encontrado' ? 404 : 200;
-        return enviarJson(res, httpStatus, resultado);
+      if (req.method === 'GET' && path === '/v1/chaves') {
+        if (!verificarAdmin(req, res)) return;
+        const itens = db.prepare(`
+          SELECT id, nome, prefixo, limite_por_minuto, ativo, total_consultas, ultimo_uso_em, criado_em, revogado_em
+            FROM api_keys ORDER BY id DESC LIMIT 100
+        `).all().map((k) => ({ ...k, ativo: Boolean(k.ativo) }));
+        return enviarJson(res, 200, { total: itens.length, itens });
       }
 
-      if (req.method === 'POST' && path === '/v1/consultar-lote') {
-        const body = await lerJsonBody(req, 512 * 1024);
+      if (req.method === 'POST' && path === '/v1/chaves') {
+        if (!verificarAdmin(req, res)) return;
+        const body = await lerJsonBody(req, 16 * 1024);
         try {
-          return enviarJson(res, 200, consultarLote(db, body));
+          return enviarJson(res, 201, criarChaveApi(db, body));
         } catch (err) {
           return enviarJson(res, 400, { erro: err.message });
         }
+      }
+
+      const matchRevogar = req.method === 'POST' && path.match(/^\/v1\/chaves\/(\d+)\/revogar$/);
+      if (matchRevogar) {
+        if (!verificarAdmin(req, res)) return;
+        const id = Number(matchRevogar[1]);
+        const r = db.prepare('UPDATE api_keys SET ativo = 0, revogado_em = ? WHERE id = ? AND ativo = 1').run(new Date().toISOString(), id);
+        if (r.changes === 0) return enviarJson(res, 404, { erro: 'Chave não encontrada ou já revogada.' });
+        return enviarJson(res, 200, { ok: true, id, revogada: true });
       }
 
       if (req.method === 'POST' && path === '/v1/produtos/aprovar-lote') {
         if (!verificarAdmin(req, res)) return;
         const body = await lerJsonBody(req, 256 * 1024);
         try {
-          return enviarJson(res, 200, aprovarLote(db, body));
+          const resAprov = aprovarLote(db, body);
+          cacheConsulta.limpar();
+          return enviarJson(res, 200, resAprov);
         } catch (err) {
           return enviarJson(res, 400, { erro: err.message });
         }
@@ -220,6 +462,7 @@ export function criarServidorApi(db, opcoes = {}) {
         const body = await lerJsonBody(req);
         try {
           const atualizado = revisarEnquadramento(db, decodeURIComponent(matchRevisar[1]), body);
+          cacheConsulta.limpar();
           return enviarJson(res, 200, atualizado);
         } catch (err) {
           return enviarJson(res, 400, { erro: err.message });
@@ -237,6 +480,7 @@ export function criarServidorApi(db, opcoes = {}) {
             body,
             { apiKey: opcoes.typesafeApiKey ?? process.env.TYPESAFE_API_KEY, chamarApi: opcoes.chamarJev },
           );
+          cacheConsulta.limpar();
           return enviarJson(res, 200, resultado);
         } catch (err) {
           return enviarJson(res, err.statusCode || 400, { erro: err.message });
@@ -248,6 +492,13 @@ export function criarServidorApi(db, opcoes = {}) {
       return enviarJson(res, err.statusCode || 500, { erro: err.message || 'Erro interno.' });
     }
   });
+
+  // Proteção básica contra Slowloris / conexões presas
+  server.requestTimeout = 10_000;
+  server.headersTimeout = 5_000;
+  server.keepAliveTimeout = 5_000;
+
+  return server;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

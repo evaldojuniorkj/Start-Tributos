@@ -33,8 +33,18 @@
   </style>
 </head>
 <body>
-  <h1>Start Tributos — Painel de Revisão &amp; Simulador da API (IBS / CBS / IS)</h1>
-  <p class="sub">Base independente estilo IMendes • Nada é liberado para emissão sem <code>status = revisado</code></p>
+  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px">
+    <div>
+      <h1>Start Tributos — Painel de Revisão &amp; Simulador da API (IBS / CBS / IS)</h1>
+      <p class="sub" style="margin:0">Base gratuita e independente • Nada é liberado para emissão sem <code>status = revisado</code></p>
+    </div>
+    <div class="bar" style="margin:0">
+      <a href="/docs" style="color:var(--acc);text-decoration:none;border:1px solid var(--line);padding:6px 10px;border-radius:6px;font-weight:600">Documentação (/docs)</a>
+      <a href="/openapi.json" target="_blank" style="color:var(--acc);text-decoration:none;border:1px solid var(--line);padding:6px 10px;border-radius:6px;font-weight:600">OpenAPI</a>
+      <input id="adminToken" type="password" placeholder="Token Admin (Bearer)" style="width:200px" />
+      <button class="sec" id="btnSalvarToken">Conectar Admin</button>
+    </div>
+  </div>
 
   <div class="stats" id="stats"></div>
 
@@ -107,8 +117,44 @@
     </section>
   </div>
 
+  <section class="card" style="margin-top:16px">
+    <h2 style="margin:0 0 10px;font-size:16px">Chaves de API gratuitas para sistemas (<code>X-API-Key: st_live_...</code>)</h2>
+    <div class="bar">
+      <input id="novaChaveNome" placeholder="Nome do sistema (ex.: Start-Loja Teste, ERP Parceiro)" style="flex:1;min-width:220px" />
+      <input id="novaChaveLim" type="number" value="180" min="30" max="2000" style="width:110px" title="Requisições por minuto" />
+      <button class="ok" id="btnCriarChave">Gerar chave gratuita</button>
+      <button class="sec" id="btnRecarregarChaves">Atualizar lista</button>
+    </div>
+    <div id="chaveGeradaBox" style="display:none;background:#14532d;color:#dcfce7;padding:10px 12px;border-radius:8px;margin-bottom:10px;font-size:13px"></div>
+    <div style="overflow:auto;max-height:240px">
+      <table>
+        <thead>
+          <tr><th>ID</th><th>Sistema</th><th>Prefixo</th><th>Limite/min</th><th>Consultas</th><th>Último uso</th><th>Status</th><th></th></tr>
+        </thead>
+        <tbody id="tbodyChaves"></tbody>
+      </table>
+    </div>
+  </section>
+
   <script>
     const $ = (id) => document.getElementById(id);
+    const KEY_STORAGE = 'start_tributos_admin_token';
+    $('adminToken').value = sessionStorage.getItem(KEY_STORAGE) || '';
+
+    function headersAuth(extra = {}) {
+      const h = { ...extra };
+      const t = $('adminToken').value.trim();
+      if (t) h.Authorization = `Bearer ${t}`;
+      return h;
+    }
+
+    $('btnSalvarToken').onclick = async () => {
+      const t = $('adminToken').value.trim();
+      if (t) sessionStorage.setItem(KEY_STORAGE, t);
+      else sessionStorage.removeItem(KEY_STORAGE);
+      await carregarLista();
+      await carregarChaves();
+    };
 
     async function carregarSaude() {
       const h = await (await fetch('/health')).json();
@@ -133,9 +179,20 @@
       if ($('filtroStatus').value) p.set('status', $('filtroStatus').value);
       p.set('caixa', $('caixaLista').value);
       p.set('limit', '80');
-      const data = await (await fetch(`/v1/produtos?${p}`)).json();
+      const resp = await fetch(`/v1/produtos?${p}`, { headers: headersAuth() });
       const tb = $('tbody');
       tb.replaceChildren();
+      if (resp.status === 401) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 7;
+        td.style.color = '#fcd34d';
+        td.textContent = 'Listagem completa protegida: cole o Token Admin no topo e clique em "Conectar Admin" (o simulador de consulta ao lado continua público).';
+        tr.append(td);
+        tb.append(tr);
+        return;
+      }
+      const data = await resp.json();
       for (const it of data.itens) {
         const tr = document.createElement('tr');
         const td0 = document.createElement('td');
@@ -200,7 +257,7 @@
     async function testarLote() {
       const res = await fetch('/v1/consultar-lote', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: headersAuth({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           filial: { uf: $('simUf').value.trim(), regime: $('simRegime').value },
           data: $('simData').value.trim(),
@@ -220,7 +277,7 @@
       if (!gtins.length) return alert('Selecione ao menos 1 item com GTIN.');
       const res = await fetch('/v1/produtos/aprovar-lote', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: headersAuth({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ gtins, revisadoPor: $('revisor').value.trim(), fonteUrl: $('fonte').value.trim() }),
       });
       $('saida').textContent = JSON.stringify(await res.json(), null, 2);
@@ -242,7 +299,7 @@
       $('saida').textContent = 'Analisando foto do rótulo com Jev Images + Box...';
       const res = await fetch(`/v1/produtos/${encodeURIComponent(gtin)}/analisar-rotulo`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: headersAuth({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ format, dataBase64: dataUrl, data: $('simData').value.trim() }),
       });
       $('saida').textContent = JSON.stringify(await res.json(), null, 2);
@@ -250,15 +307,74 @@
       await carregarLista();
     }
 
+    async function carregarChaves() {
+      const tb = $('tbodyChaves');
+      tb.replaceChildren();
+      const resp = await fetch('/v1/chaves', { headers: headersAuth() });
+      if (resp.status === 401) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 8;
+        td.style.color = '#94a3b8';
+        td.textContent = 'Conecte o Token Admin no topo para listar ou gerar chaves de API.';
+        tr.append(td);
+        tb.append(tr);
+        return;
+      }
+      const data = await resp.json();
+      for (const k of data.itens || []) {
+        const tr = document.createElement('tr');
+        for (const val of [k.id, k.nome, `${k.prefixo}…`, k.limite_por_minuto, k.total_consultas, k.ultimo_uso_em ? k.ultimo_uso_em.slice(0, 16).replace('T', ' ') : '-', k.ativo ? 'Ativa' : 'Revogada']) {
+          const td = document.createElement('td');
+          td.textContent = String(val);
+          tr.append(td);
+        }
+        const tdAct = document.createElement('td');
+        if (k.ativo) {
+          const btn = document.createElement('button');
+          btn.className = 'sec';
+          btn.textContent = 'Revogar';
+          btn.onclick = async () => {
+            await fetch(`/v1/chaves/${k.id}/revogar`, { method: 'POST', headers: headersAuth() });
+            await carregarChaves();
+          };
+          tdAct.append(btn);
+        }
+        tr.append(tdAct);
+        tb.append(tr);
+      }
+    }
+
+    async function criarChave() {
+      const nome = $('novaChaveNome').value.trim();
+      const limitePorMinuto = Number($('novaChaveLim').value || 180);
+      if (!nome) return alert('Informe o nome do sistema.');
+      const res = await fetch('/v1/chaves', {
+        method: 'POST',
+        headers: headersAuth({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ nome, limitePorMinuto }),
+      });
+      const json = await res.json();
+      if (!res.ok) return alert(json.erro || 'Erro ao gerar chave.');
+      const box = $('chaveGeradaBox');
+      box.style.display = 'block';
+      box.textContent = `Chave gerada para ${json.nome} (copie agora — não será exibida novamente): ${json.chave}`;
+      $('novaChaveNome').value = '';
+      await carregarChaves();
+    }
+
     $('btnBuscar').onclick = carregarLista;
     $('btnConsultar').onclick = consultarUm;
     $('btnLoteDemo').onclick = testarLote;
     $('btnAnalisarRotulo').onclick = analisarRotulo;
     $('btnAprovarSel').onclick = aprovarSelecionados;
+    $('btnCriarChave').onclick = criarChave;
+    $('btnRecarregarChaves').onclick = carregarChaves;
     $('chkAll').onchange = (e) => document.querySelectorAll('.rowChk:not(:disabled)').forEach((c) => { c.checked = e.target.checked; });
 
     carregarSaude();
     carregarLista();
+    carregarChaves();
   </script>
 </body>
 </html>

@@ -148,6 +148,19 @@ export function garantirSchema(db) {
       primeira_consulta_em TEXT NOT NULL,
       ultima_consulta_em TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS api_keys (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      nome TEXT NOT NULL,
+      prefixo TEXT NOT NULL,
+      hash_sha256 TEXT NOT NULL UNIQUE,
+      limite_por_minuto INTEGER NOT NULL DEFAULT 180,
+      ativo INTEGER NOT NULL DEFAULT 1,
+      total_consultas INTEGER NOT NULL DEFAULT 0,
+      ultimo_uso_em TEXT,
+      criado_em TEXT NOT NULL,
+      revogado_em TEXT
+    );
   `);
 
   // Migração aditiva segura para bancos SQLite já criados antes das colunas de preço sugerido
