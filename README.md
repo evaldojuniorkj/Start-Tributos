@@ -33,4 +33,6 @@ Não emite documento fiscal, não apura tributo e não integra com o Start Loja.
 
     HOST=127.0.0.1 PORT=4320 node src/api.mjs
 
-Em `/conta` o cliente cria a conta com e-mail e senha, e cria, acompanha e revoga as próprias chaves. O limite por minuto é da conta, somando as chaves dela. Nada sai por e-mail: a chave aparece uma vez, na tela, e quem a perde revoga e cria outra.
+Em `/conta` o cliente cria a conta com e-mail e senha, e cria, acompanha e revoga as próprias chaves. O limite por minuto é da conta, somando as chaves dela. A chave aparece uma vez, na tela, e quem a perde revoga e cria outra.
+
+Para recuperar a senha, a pessoa pede um código de 6 números. Este serviço não manda e-mail: a API do Start X busca os códigos a cada 10 segundos em `POST /v1/recuperacoes/retirar`, com a `START_TRIBUTOS_ADMIN_KEY`, e envia pela conta da plataforma. Se ela não vier por 1 minuto, a tela diz que a recuperação está fora do ar.

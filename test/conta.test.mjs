@@ -118,6 +118,40 @@ test('recusa conta repetida, senha curta, contas em série, outra origem e corpo
   assert.equal(db.prepare('SELECT count(*) AS n FROM contas').get().n, 4);
 });
 
+test('recupera a senha pelo código que a API do Start X retira, e derruba quem estava dentro', async (t) => {
+  const { db, chamar, entrar } = await subir(t);
+  const antiga = await entrar('a@exemplo.com');
+  const esqueci = (email) => chamar('/conta/esqueci', { corpo: { email } }).then((r) => r.status);
+  const retirar = () => chamar('/v1/recuperacoes/retirar', { authorization: 'Bearer admin', corpo: {} });
+  const nova = (codigo, senha = 'outra senha comprida') => chamar('/conta/nova-senha', { 'x-real-ip': '10.0.0.2', corpo: { email: 'a@exemplo.com', codigo, senha } });
+
+  assert.equal(await esqueci('a@exemplo.com'), 503, 'ninguém para enviar');
+  assert.equal((await chamar('/v1/recuperacoes/retirar', { corpo: {} })).status, 401);
+  assert.deepEqual((await retirar()).json.itens, []);
+  assert.equal(await esqueci('a@exemplo.com'), 200);
+  assert.equal(await esqueci('nao-existe@exemplo.com'), 200, 'não diz quem tem conta');
+  assert.equal(await esqueci('a@exemplo.com'), 429);
+  const { itens } = (await retirar()).json;
+  assert.equal(itens.length, 1);
+  assert.equal(itens[0].email, 'a@exemplo.com');
+  assert.deepEqual((await retirar()).json.itens, [], 'sai uma vez só');
+  const { codigo } = itens[0];
+  assert.ok(!JSON.stringify(db.prepare('SELECT * FROM codigos_de_recuperacao').all()).includes(codigo));
+
+  assert.equal((await nova(codigo === '000000' ? '111111' : '000000')).status, 400);
+  assert.equal((await nova(codigo, 'curta')).status, 400);
+  db.prepare('UPDATE codigos_de_recuperacao SET tentativas = 5').run();
+  assert.equal((await nova(codigo)).status, 400, 'esgotado');
+  db.prepare('UPDATE codigos_de_recuperacao SET tentativas = 0, expira_em = 1').run();
+  assert.equal((await nova(codigo)).status, 400, 'vencido');
+  db.prepare('UPDATE codigos_de_recuperacao SET expira_em = ?').run(Date.now() + 60_000);
+  assert.equal((await nova(codigo)).status, 200);
+  assert.equal((await nova(codigo)).status, 400, 'usado');
+  assert.equal((await chamar('/conta/dados', { cookie: antiga })).status, 401);
+  assert.equal((await chamar('/conta/entrar', { corpo: { email: 'a@exemplo.com', senha: SENHA } })).status, 400);
+  assert.equal((await chamar('/conta/entrar', { corpo: { email: 'a@exemplo.com', senha: 'outra senha comprida' } })).status, 200);
+});
+
 test('banco antigo ganha as colunas novas sem perder a chave da equipe', async (t) => {
   const { mkdtempSync, rmSync } = await import('node:fs');
   const { DatabaseSync } = await import('node:sqlite');

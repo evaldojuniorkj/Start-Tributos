@@ -1,7 +1,8 @@
 // Conta gratuita do cliente: entra com e-mail e senha, e cria, acompanha e revoga as próprias chaves.
-// Nada sai por e-mail (decisão de 29/12/2026): ele é só o login, e ninguém confere se é mesmo da pessoa.
+// Este serviço não manda e-mail: o código de recuperação espera aqui, e a API do Start X vem buscar e envia pela conta
+// da plataforma. Assim a senha do SMTP não sai da produção, e a produção não abre porta nenhuma.
 
-import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 
@@ -13,6 +14,14 @@ const SENHA_MAXIMA = 128;
 const ENTRADAS_POR_MINUTO_E_EMAIL = 5;
 /** O limite de consultas é da conta: sem este freio, bastaria criar contas em série para furá-lo. */
 const CONTAS_POR_HORA_E_IP = 5;
+const VALIDADE_DO_CODIGO = 600_000;
+/** Com 5 códigos por hora, são 25 palpites em 1 milhão para quem tenta a conta alheia. */
+const TENTATIVAS_POR_CODIGO = 5;
+const CODIGOS_POR_HORA_E_EMAIL = 5;
+/** Protege a conta de envio de virar disparador de spam. */
+const CODIGOS_POR_HORA_NO_TOTAL = 100;
+/** A API do Start X vem a cada 10 s. Passado isto sem ela, é melhor dizer que está fora do que prometer um e-mail. */
+const SEM_QUEM_ENVIE = 60_000;
 const CHAVES_ATIVAS_POR_CONTA = 10;
 const VALIDADES_DA_CHAVE = { nunca: null, 30: 30, 90: 90, 365: 365 };
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -60,8 +69,58 @@ function exigirMesmaOrigem(req) {
   if (origem && (!URL.canParse(origem) || new URL(origem).host !== req.headers.host)) throw recusa(403, 'Origem não permitida.');
 }
 
-/** Devolve um tratador que responde `true` quando a rota era da conta. */
-export function criarRotasDaConta({ db, enviarJson, lerJsonBody, checarLimite, checarCadastro, extrairIpCliente, criarChaveApi }) {
+/** `tratarConta` responde `true` quando a rota era da conta. */
+export function criarRotasDaConta({ db, enviarJson, lerJsonBody, checarLimite, checarPorHora, extrairIpCliente, criarChaveApi }) {
+  /** Só em memória: o código em claro não vai para o banco. Reiniciou, a pessoa pede outro. */
+  let aEnviar = [];
+  let ultimaRetirada = 0;
+
+  function retirarRecuperacoes() {
+    const agora = Date.now();
+    ultimaRetirada = agora;
+    const itens = aEnviar.filter((item) => item.expiraEm > agora).map(({ email, codigo }) => ({ email, codigo }));
+    aEnviar = [];
+    return itens;
+  }
+
+  function exigirSenhaBoa(senha) {
+    if (senha.length < SENHA_MINIMA) throw recusa(400, `A senha precisa de pelo menos ${SENHA_MINIMA} caracteres.`);
+    if (senha.length > SENHA_MAXIMA) throw recusa(400, `A senha pode ter até ${SENHA_MAXIMA} caracteres.`);
+  }
+
+  function esqueci(res, corpo) {
+    const { email } = lerAcesso(corpo);
+    const agora = Date.now();
+    if (email.length > 254 || !EMAIL.test(email)) throw recusa(400, 'Informe um e-mail válido.');
+    if (agora - ultimaRetirada > SEM_QUEM_ENVIE) throw recusa(503, 'A recuperação de senha está fora do ar. Tente mais tarde.');
+    if (!checarLimite(`esqueci:${hash(email)}`, 1).permitido) throw recusa(429, 'Espere 1 minuto para pedir outro código.');
+    if (!checarPorHora(`esqueci:${hash(email)}`, CODIGOS_POR_HORA_E_EMAIL).permitido) throw recusa(429, 'Muitos códigos pedidos. Tente de novo em 1 hora.');
+    const conta = db.prepare('SELECT id FROM contas WHERE email = ? AND bloqueada_em IS NULL').get(email);
+    if (conta) {
+      if (!checarPorHora('esqueci', CODIGOS_POR_HORA_NO_TOTAL).permitido) throw recusa(503, 'Muitos pedidos agora. Tente de novo mais tarde.');
+      const codigo = String(randomInt(1_000_000)).padStart(6, '0');
+      const expiraEm = agora + VALIDADE_DO_CODIGO;
+      db.prepare('INSERT OR REPLACE INTO codigos_de_recuperacao (conta_id, hash, expira_em) VALUES (?, ?, ?)').run(conta.id, hash(`${conta.id}:${codigo}`), expiraEm);
+      aEnviar.push({ email, codigo, expiraEm });
+    }
+    enviarJson(res, 200, { ok: true });
+  }
+
+  async function novaSenha(req, res, corpo) {
+    const { email, senha } = lerAcesso(corpo);
+    exigirSenhaBoa(senha);
+    const conta = db.prepare('SELECT id FROM contas WHERE email = ? AND bloqueada_em IS NULL').get(email);
+    // Conta a tentativa antes de comparar: pedidos juntos não ganham palpites de graça.
+    const linha = conta && db.prepare('UPDATE codigos_de_recuperacao SET tentativas = tentativas + 1 WHERE conta_id = ? AND expira_em > ? AND tentativas < ? RETURNING hash')
+      .get(conta.id, Date.now(), TENTATIVAS_POR_CODIGO);
+    if (!linha || linha.hash !== hash(`${conta.id}:${String(corpo.codigo || '').trim()}`)) throw recusa(400, 'Código errado ou vencido. Confira o e-mail ou peça outro.');
+    db.prepare('DELETE FROM codigos_de_recuperacao WHERE conta_id = ?').run(conta.id);
+    db.prepare('UPDATE contas SET senha = ? WHERE id = ?').run(await guardarSenha(senha), conta.id);
+    // Quem entrou com a senha antiga sai.
+    db.prepare('DELETE FROM sessoes WHERE conta_id = ?').run(conta.id);
+    abrirSessao(req, res, 200, conta.id);
+  }
+
   function lerAcesso(corpo) {
     return { email: String(corpo.email || '').trim().toLowerCase(), senha: String(corpo.senha || '') };
   }
@@ -78,10 +137,9 @@ export function criarRotasDaConta({ db, enviarJson, lerJsonBody, checarLimite, c
   async function criarConta(req, res, corpo, ip) {
     const { email, senha } = lerAcesso(corpo);
     if (email.length > 254 || !EMAIL.test(email)) throw recusa(400, 'Informe um e-mail válido.');
-    if (senha.length < SENHA_MINIMA) throw recusa(400, `A senha precisa de pelo menos ${SENHA_MINIMA} caracteres.`);
-    if (senha.length > SENHA_MAXIMA) throw recusa(400, `A senha pode ter até ${SENHA_MAXIMA} caracteres.`);
+    exigirSenhaBoa(senha);
     if (db.prepare('SELECT 1 FROM contas WHERE email = ?').get(email)) throw recusa(409, 'Já existe uma conta com este e-mail. Entre com a sua senha.');
-    if (!checarCadastro(ip, CONTAS_POR_HORA_E_IP).permitido) throw recusa(429, 'Muitas contas criadas daqui. Tente de novo em 1 hora.');
+    if (!checarPorHora(`contas:${ip}`, CONTAS_POR_HORA_E_IP).permitido) throw recusa(429, 'Muitas contas criadas daqui. Tente de novo em 1 hora.');
     const guardada = await guardarSenha(senha);
     const quando = new Date().toISOString();
     // Dois pedidos juntos passam pela conferência acima; quem decide é o UNIQUE.
@@ -143,7 +201,7 @@ export function criarRotasDaConta({ db, enviarJson, lerJsonBody, checarLimite, c
     enviarJson(res, 200, { dias: dias.map((dia) => ({ dia, consultas: porDia.get(dia) ?? 0 })) });
   }
 
-  return async function tratar(req, res, url) {
+  async function tratarConta(req, res, url) {
     const path = url.pathname;
     if (path !== '/conta' && !path.startsWith('/conta/')) return false;
 
@@ -161,7 +219,7 @@ export function criarRotasDaConta({ db, enviarJson, lerJsonBody, checarLimite, c
     }
 
     // Balde próprio: usar o painel não gasta as consultas, e quem adivinha senhas não ganha o limite delas.
-    const publica = path === '/conta/criar' || path === '/conta/entrar';
+    const publica = ['/conta/criar', '/conta/entrar', '/conta/esqueci', '/conta/nova-senha'].includes(path);
     const ip = extrairIpCliente(req);
     const limite = checarLimite(publica ? `entrada:${ip}` : `painel:${ip}`, publica ? 10 : 120);
     if (!limite.permitido) throw recusa(429, `Muitas tentativas. Espere ${limite.resetSegundos}s.`);
@@ -171,6 +229,8 @@ export function criarRotasDaConta({ db, enviarJson, lerJsonBody, checarLimite, c
     const rota = `${req.method} ${path}`;
     if (rota === 'POST /conta/criar') return await criarConta(req, res, corpo, ip), true;
     if (rota === 'POST /conta/entrar') return await entrar(req, res, corpo), true;
+    if (rota === 'POST /conta/esqueci') return esqueci(res, corpo), true;
+    if (rota === 'POST /conta/nova-senha') return await novaSenha(req, res, corpo), true;
 
     const conta = lerSessao(db, req);
     if (!conta) throw recusa(401, 'Entre na sua conta.');
@@ -191,5 +251,7 @@ export function criarRotasDaConta({ db, enviarJson, lerJsonBody, checarLimite, c
       return true;
     }
     return false;
-  };
+  }
+
+  return { tratarConta, retirarRecuperacoes };
 }

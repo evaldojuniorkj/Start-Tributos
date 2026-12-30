@@ -273,9 +273,9 @@ export function criarServidorApi(db, opcoes = {}) {
     return { ok: true, headers, identidade: bucket };
   }
 
-  const tratarConta = criarRotasDaConta({
+  const { tratarConta, retirarRecuperacoes } = criarRotasDaConta({
     db, enviarJson, lerJsonBody, checarLimite, extrairIpCliente, criarChaveApi,
-    checarCadastro: criarRateLimiter(10_000, 3_600_000),
+    checarPorHora: criarRateLimiter(10_000, 3_600_000),
   });
 
   const server = createServer(async (req, res) => {
@@ -453,6 +453,11 @@ export function criarServidorApi(db, opcoes = {}) {
         } catch (err) {
           return enviarJson(res, 400, { erro: err.message });
         }
+      }
+
+      if (req.method === 'POST' && path === '/v1/recuperacoes/retirar') {
+        if (!verificarAdmin(req, res)) return;
+        return enviarJson(res, 200, { itens: retirarRecuperacoes() });
       }
 
       const matchRevogar = req.method === 'POST' && path.match(/^\/v1\/chaves\/(\d+)\/revogar$/);

@@ -178,6 +178,13 @@ export function garantirSchema(db) {
       expira_em INTEGER NOT NULL -- em milissegundos
     );
 
+    CREATE TABLE IF NOT EXISTS codigos_de_recuperacao (
+      conta_id INTEGER PRIMARY KEY REFERENCES contas(id),
+      hash TEXT NOT NULL,
+      tentativas INTEGER NOT NULL DEFAULT 0,
+      expira_em INTEGER NOT NULL -- em milissegundos
+    );
+
     CREATE TABLE IF NOT EXISTS uso_por_dia (
       chave_id INTEGER NOT NULL REFERENCES api_keys(id),
       dia TEXT NOT NULL,

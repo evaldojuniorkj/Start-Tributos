@@ -27,6 +27,7 @@
   .erro { color: #b42318; }
   .entrada { display: grid; place-items: center; min-height: 100vh; padding: 20px; background: #eaf4fa; }
   .entrada .cartao { width: 100%; max-width: 400px; padding: 24px; display: grid; gap: 14px; }
+  .elo { background: none; border: 0; padding: 4px; color: #0369a1; text-decoration: underline; justify-self: center; }
   .console { display: grid; grid-template-columns: 210px minmax(0, 1fr); min-height: 100vh; }
   .lado { background: #f5f8fa; border-right: 1px solid #dbe2ea; padding: 18px 8px; display: flex; flex-direction: column; gap: 2px; }
   .lado b { padding: 0 12px 16px; font-size: 16px; }
@@ -80,6 +81,30 @@
     <p class="erro" id="erroEntrada" role="alert" hidden></p>
     <button class="b" id="botaoEntrada">Entrar</button>
     <button class="b s" type="button" id="trocarModo">Criar conta grátis</button>
+    <button class="elo" type="button" id="esqueci">Esqueci a senha</button>
+  </form>
+</div>
+
+<div class="entrada" id="telaEsqueci" hidden>
+  <form class="cartao" id="formEsqueci">
+    <b>Start Tributos</b>
+    <div><h2>Esqueceu a senha?</h2><p class="suave">Mandamos um código de 6 números para o e-mail da sua conta.</p></div>
+    <label>E-mail<input class="campo" id="emailEsqueci" type="email" autocomplete="username" maxlength="254" required /></label>
+    <p class="erro" id="erroEsqueci" role="alert" hidden></p>
+    <button class="b">Enviar código</button>
+    <button class="b s" type="button" data-voltar>Voltar</button>
+  </form>
+</div>
+
+<div class="entrada" id="telaNova" hidden>
+  <form class="cartao" id="formNova">
+    <b>Start Tributos</b>
+    <div><h2>Crie uma senha nova</h2><p class="suave">Se houver conta com <span id="paraQuem"></span>, o código chega em até 1 minuto e vale por 10. Olhe também o spam.</p></div>
+    <label>Código<input class="campo" id="codigo" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" title="Os 6 números do e-mail" required /></label>
+    <label>Senha nova<input class="campo" id="senhaNova" type="password" autocomplete="new-password" minlength="10" maxlength="128" required /></label>
+    <p class="erro" id="erroNova" role="alert" hidden></p>
+    <button class="b">Trocar a senha</button>
+    <button class="b s" type="button" id="outroCodigo">Pedir outro código</button>
   </form>
 </div>
 
@@ -174,7 +199,7 @@
     return json;
   }
   function erro(id, mensagem) { $(id).textContent = mensagem || ''; $(id).hidden = !mensagem; }
-  function mostrar(id) { for (const t of ['telaEntrada', 'telaConsole']) $(t).hidden = t !== id; }
+  function mostrar(id) { for (const t of ['telaEntrada', 'telaEsqueci', 'telaNova', 'telaConsole']) $(t).hidden = t !== id; }
 
   /** Trava o botão enquanto envia: dois cliques não criam duas chaves. */
   function aoEnviar(form, idDoErro, fazer) {
@@ -248,8 +273,9 @@
   function mudarModo(criar) {
     criando = criar;
     $('tituloEntrada').textContent = criar ? 'Crie sua conta grátis' : 'Entre na sua conta';
-    $('textoEntrada').textContent = criar ? 'Use uma senha de 10 caracteres ou mais e guarde-a: não enviamos nada por e-mail.' : 'Para criar e acompanhar as suas chaves.';
+    $('textoEntrada').textContent = criar ? 'Use uma senha de 10 caracteres ou mais. O e-mail serve para entrar e para recuperar a senha.' : 'Para criar e acompanhar as suas chaves.';
     $('botaoEntrada').textContent = criar ? 'Criar conta' : 'Entrar';
+    $('esqueci').hidden = criar;
     $('trocarModo').textContent = criar ? 'Já tenho conta' : 'Criar conta grátis';
     $('senha').autocomplete = criar ? 'new-password' : 'current-password';
     $('senha').minLength = criar ? 10 : 0;
@@ -260,6 +286,20 @@
   aoEnviar('formEntrada', 'erroEntrada', async () => {
     await chamar(criando ? 'criar' : 'entrar', { email: $('email').value, senha: $('senha').value });
     $('senha').value = '';
+    await carregar(); mostrar('telaConsole'); await abrirTela();
+  });
+  const abrirEsqueci = (email) => { $('emailEsqueci').value = email; erro('erroEsqueci'); mostrar('telaEsqueci'); $('emailEsqueci').focus(); };
+  $('esqueci').onclick = () => abrirEsqueci($('email').value);
+  $('outroCodigo').onclick = () => abrirEsqueci($('emailEsqueci').value);
+  document.querySelector('[data-voltar]').onclick = () => mostrar('telaEntrada');
+  aoEnviar('formEsqueci', 'erroEsqueci', async () => {
+    await chamar('esqueci', { email: $('emailEsqueci').value });
+    $('paraQuem').textContent = $('emailEsqueci').value;
+    $('formNova').reset(); erro('erroNova'); mostrar('telaNova'); $('codigo').focus();
+  });
+  aoEnviar('formNova', 'erroNova', async () => {
+    await chamar('nova-senha', { email: $('emailEsqueci').value, codigo: $('codigo').value, senha: $('senhaNova').value });
+    $('formNova').reset();
     await carregar(); mostrar('telaConsole'); await abrirTela();
   });
   $('sair').onclick = async () => { try { await chamar('sair', {}); location.reload(); } catch (e) { erro('erroGeral', e.message); } };
