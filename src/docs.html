@@ -44,6 +44,7 @@
         <div class="muted">Consulta gratuita de IBS, CBS e Imposto Seletivo (LC 214/2025) por GTIN/EAN ou NCM</div>
       </div>
       <nav class="nav">
+        <a href="/conta">Criar chave grátis</a>
         <a href="/openapi.json" target="_blank">OpenAPI 3.1 (JSON)</a>
         <a href="/health" target="_blank">Status (/health)</a>
         <a href="/painel">Painel Fiscal</a>
@@ -66,7 +67,7 @@
         <p class="muted">Para ERPs, PDVs e <code>POST /v1/consultar-lote</code> (até <b>200 itens/chamada</b>).</p>
         <ul>
           <li>Header: <code>X-API-Key: st_live_...</code> ou <code>Authorization: Bearer st_live_...</code></li>
-          <li>Limite padrão: <b>180 req/min por chave</b> (ajustável por parceiro)</li>
+          <li>Limite padrão: <b>180 req/min por conta</b>, somando as chaves dela. <a href="/conta" style="color:var(--acc)">Crie a sua em /conta</a></li>
         </ul>
       </div>
       <div class="card">

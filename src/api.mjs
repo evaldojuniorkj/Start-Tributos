@@ -3,6 +3,7 @@
 // Faixas de acesso quando START_TRIBUTOS_ADMIN_KEY está definida (ou HOST != 127.0.0.1):
 //   - Público (sem chave): /health, /docs, /openapi.json, /painel, POST /v1/consultar e GET /v1/tabelas/classtrib (30 req/min por IP + cache LRU)
 //   - Chave gratuita de sistema (`X-API-Key: st_live_...` ou `Bearer st_live_...`): POST /v1/consultar-lote (até 200 itens) + limite maior (180+ req/min)
+//   - Conta do cliente (/conta): entra com e-mail e senha, e cria as próprias chaves (src/conta.mjs)
 //   - Admin (`Bearer START_TRIBUTOS_ADMIN_KEY`): /v1/produtos, /v1/curadoria, /v1/chaves, revisão, aprovação e /analisar-rotulo
 //
 // Uso:
@@ -16,6 +17,7 @@ import { abrirBanco } from './banco.mjs';
 import { consultarTributacao, consultarLote, revisarEnquadramento, aprovarLote, analisarRotuloPorImagem } from './motor-ibs-cbs.mjs';
 import { aplicarEstiloTexto, OPCOES_PADRAO } from './padronizador.mjs';
 import { gerarOpenApi } from './openapi.mjs';
+import { criarRotasDaConta, diaDeBrasilia } from './conta.mjs';
 
 const PAINEL_URL = new URL('./painel.html', import.meta.url);
 const DOCS_URL = new URL('./docs.html', import.meta.url);
@@ -61,13 +63,13 @@ function extrairCredencial(req) {
 
 // Rate limiter em memória com limite máximo de chaves (anti-OOM contra ataque de IPs rotativos).
 // shortcut: estado em memória por processo; mover para Redis se escalar para múltiplas instâncias.
-function criarRateLimiter(maxChavesMemoria = 10_000) {
+function criarRateLimiter(maxChavesMemoria = 10_000, janelaMs = 60_000) {
   const janelas = new Map();
   let ultimaLimpeza = Date.now();
 
   function limparExpirados(agora) {
     for (const [k, v] of janelas) {
-      if (agora - v.inicio >= 60_000) janelas.delete(k);
+      if (agora - v.inicio >= janelaMs) janelas.delete(k);
     }
     while (janelas.size > maxChavesMemoria) {
       const primeira = janelas.keys().next().value;
@@ -83,12 +85,12 @@ function criarRateLimiter(maxChavesMemoria = 10_000) {
       limparExpirados(agora);
     }
     const reg = janelas.get(chave);
-    if (!reg || agora - reg.inicio >= 60_000) {
+    if (!reg || agora - reg.inicio >= janelaMs) {
       janelas.set(chave, { inicio: agora, n: 1 });
-      return { permitido: true, limite, restante: Math.max(0, limite - 1), resetSegundos: 60 };
+      return { permitido: true, limite, restante: Math.max(0, limite - 1), resetSegundos: janelaMs / 1000 };
     }
     reg.n++;
-    const resetSegundos = Math.max(1, Math.ceil((60_000 - (agora - reg.inicio)) / 1000));
+    const resetSegundos = Math.max(1, Math.ceil((janelaMs - (agora - reg.inicio)) / 1000));
     return {
       permitido: reg.n <= limite,
       limite,
@@ -128,7 +130,7 @@ function criarCacheConsulta(maxItens = 1000, ttlMs = 60_000) {
   };
 }
 
-export function criarChaveApi(db, { nome, limitePorMinuto = 180 }) {
+export function criarChaveApi(db, { nome, limitePorMinuto = 180, contaId = null, venceEm = null }) {
   const nomeLimpo = String(nome || '').trim().slice(0, 80);
   if (!nomeLimpo) throw new Error('Informe um nome para a chave (ex.: Start-Loja).');
   const limite = Math.min(2000, Math.max(30, Number(limitePorMinuto) || 180));
@@ -137,9 +139,9 @@ export function criarChaveApi(db, { nome, limitePorMinuto = 180 }) {
   const hash = sha256Hex(segredo);
   const agora = new Date().toISOString();
   const info = db.prepare(`
-    INSERT INTO api_keys (nome, prefixo, hash_sha256, limite_por_minuto, ativo, total_consultas, criado_em)
-    VALUES (?, ?, ?, ?, 1, 0, ?)
-  `).run(nomeLimpo, prefixo, hash, limite, agora);
+    INSERT INTO api_keys (nome, prefixo, hash_sha256, limite_por_minuto, ativo, total_consultas, criado_em, conta_id, vence_em)
+    VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?)
+  `).run(nomeLimpo, prefixo, hash, limite, agora, contaId, venceEm);
   return {
     id: Number(info.lastInsertRowid),
     nome: nomeLimpo,
@@ -152,10 +154,20 @@ export function criarChaveApi(db, { nome, limitePorMinuto = 180 }) {
 
 function validarChaveCliente(db, token) {
   if (!token || !token.startsWith('st_live_')) return null;
-  const row = db.prepare('SELECT id, nome, prefixo, limite_por_minuto, ativo FROM api_keys WHERE hash_sha256 = ?').get(sha256Hex(token));
-  if (!row || !row.ativo) return null;
-  db.prepare('UPDATE api_keys SET total_consultas = total_consultas + 1, ultimo_uso_em = ? WHERE id = ?').run(new Date().toISOString(), row.id);
-  return row;
+  // O limite é o da conta, somando as chaves dela: por chave, bastaria criar várias para furá-lo.
+  const row = db.prepare(`
+    SELECT k.id, coalesce(c.limite_por_minuto, k.limite_por_minuto) AS limite_por_minuto,
+           CASE WHEN c.id IS NULL THEN 'key:' || k.id ELSE 'conta:' || c.id END AS balde
+      FROM api_keys k LEFT JOIN contas c ON c.id = k.conta_id
+     WHERE k.hash_sha256 = ? AND k.ativo = 1 AND c.bloqueada_em IS NULL AND (k.vence_em IS NULL OR k.vence_em > ?)
+  `).get(sha256Hex(token), new Date().toISOString());
+  return row ?? null;
+}
+
+function contarUso(db, chaveId) {
+  const agora = new Date();
+  db.prepare('UPDATE api_keys SET total_consultas = total_consultas + 1, ultimo_uso_em = ? WHERE id = ?').run(agora.toISOString(), chaveId);
+  db.prepare('INSERT INTO uso_por_dia (chave_id, dia, consultas) VALUES (?, ?, 1) ON CONFLICT DO UPDATE SET consultas = consultas + 1').run(chaveId, diaDeBrasilia(agora));
 }
 
 async function lerJsonBody(req, limiteBytes = 64 * 1024) {
@@ -237,7 +249,7 @@ export function criarServidorApi(db, opcoes = {}) {
     }
 
     const ip = extrairIpCliente(req);
-    const bucket = chaveCliente ? `key:${chaveCliente.id}` : `ip:${ip}`;
+    const bucket = chaveCliente ? chaveCliente.balde : `ip:${ip}`;
     const limite = chaveCliente ? chaveCliente.limite_por_minuto : limiteAnonimo;
     const rl = checarLimite(bucket, limite);
     const headers = {
@@ -250,15 +262,21 @@ export function criarServidorApi(db, opcoes = {}) {
         429,
         {
           erro: chaveCliente
-            ? `Limite da chave (${rl.limite} req/min) excedido. Aguarde ${rl.resetSegundos}s.`
+            ? `Limite gratuito (${rl.limite} req/min) excedido. Aguarde ${rl.resetSegundos}s.`
             : `Limite gratuito sem chave (${rl.limite} req/min por IP) excedido. Aguarde ${rl.resetSegundos}s ou use uma chave gratuita (veja /docs).`,
         },
         { ...headers, 'Retry-After': String(rl.resetSegundos) },
       );
       return { ok: false };
     }
+    if (chaveCliente) contarUso(db, chaveCliente.id);
     return { ok: true, headers, identidade: bucket };
   }
+
+  const tratarConta = criarRotasDaConta({
+    db, enviarJson, lerJsonBody, checarLimite, extrairIpCliente, criarChaveApi,
+    checarCadastro: criarRateLimiter(10_000, 3_600_000),
+  });
 
   const server = createServer(async (req, res) => {
     try {
@@ -269,6 +287,8 @@ export function criarServidorApi(db, opcoes = {}) {
 
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
       const path = url.pathname;
+
+      if (await tratarConta(req, res, url)) return;
 
       if (req.method === 'GET' && (path === '/' || path === '/docs')) {
         const html = await readFile(DOCS_URL);
@@ -427,9 +447,9 @@ export function criarServidorApi(db, opcoes = {}) {
 
       if (req.method === 'POST' && path === '/v1/chaves') {
         if (!verificarAdmin(req, res)) return;
-        const body = await lerJsonBody(req, 16 * 1024);
+        const { nome, limitePorMinuto } = await lerJsonBody(req, 16 * 1024);
         try {
-          return enviarJson(res, 201, criarChaveApi(db, body));
+          return enviarJson(res, 201, criarChaveApi(db, { nome, limitePorMinuto }));
         } catch (err) {
           return enviarJson(res, 400, { erro: err.message });
         }

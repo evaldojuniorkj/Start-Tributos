@@ -10,7 +10,7 @@ export function gerarOpenApi(baseUrl = 'https://tributos.startxsistemas.com.br')
         'API gratuita de consulta e auditoria tributária de produtos por GTIN/EAN ou NCM no novo padrão da Reforma Tributária (IBS/CBS + Imposto Seletivo).\n\n' +
         '**Faixas de acesso gratuito:**\n' +
         '- **Anônimo (sem chave):** `POST /v1/consultar` e `GET /v1/tabelas/classtrib` até **30 req/min por IP**.\n' +
-        '- **Chave gratuita de sistema (`st_live_...`):** libera `POST /v1/consultar-lote` (até 200 itens/chamada) e limite maior (**180+ req/min por chave**) via header `X-API-Key` ou `Authorization: Bearer`.\n' +
+        '- **Chave gratuita de sistema (`st_live_...`):** libera `POST /v1/consultar-lote` (até 200 itens/chamada) e limite maior (**180 req/min por conta**, criada em `/conta`) via header `X-API-Key` ou `Authorization: Bearer`.\n' +
         '- **Regras de segurança:** nenhum enquadramento é marcado `liberadoParaEmissao: true` sem validação humana (`status: "revisado"`).',
     },
     servers: [{ url: baseUrl }],

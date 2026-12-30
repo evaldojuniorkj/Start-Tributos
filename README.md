@@ -28,3 +28,9 @@ Cabeçalho CSV completo, com preço em centavos:
 ## Limites
 
 Não emite documento fiscal, não apura tributo e não integra com o Start Loja. O preenchimento das regras reais exige fonte oficial, contexto, vigência e revisão fiscal. Veja [o escopo e as fontes iniciais](docs/escopo-mvp.md).
+
+## API pública e conta do cliente
+
+    HOST=127.0.0.1 PORT=4320 node src/api.mjs
+
+Em `/conta` o cliente cria a conta com e-mail e senha, e cria, acompanha e revoga as próprias chaves. O limite por minuto é da conta, somando as chaves dela. Nada sai por e-mail: a chave aparece uma vez, na tela, e quem a perde revoga e cria outra.

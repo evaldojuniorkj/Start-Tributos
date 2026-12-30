@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Sua conta · Start Tributos</title>
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; font: 14px/1.5 system-ui, -apple-system, sans-serif; color: #0f172a; background: #fff; }
+  button, input, select { font: inherit; }
+  button { cursor: pointer; }
+  button:disabled { opacity: .55; cursor: default; }
+  :focus-visible { outline: 2px solid #0369a1; outline-offset: 2px; }
+  h1 { margin: 0; font-size: 24px; line-height: 1.2; }
+  h2 { margin: 0 0 4px; font-size: 20px; }
+  p { margin: 0; }
+  .suave { color: #526077; }
+  .miudo { color: #526077; font-size: 12px; }
+  .cartao { border: 1px solid #dbe2ea; border-radius: 10px; padding: 16px; background: #fff; }
+  .campo { width: 100%; background: #fff; color: #0f172a; border: 1px solid #7b8798; border-radius: 8px; padding: 8px 12px; }
+  label { display: grid; gap: 4px; font-size: 13px; color: #526077; }
+  .b { border: 1px solid #0f172a; border-radius: 8px; padding: 8px 14px; background: #0f172a; color: #fff; font-weight: 600; }
+  .s { background: #fff; color: #0f172a; border-color: #7b8798; }
+  .p { background: #fff; color: #b42318; border-color: #b42318; }
+  .m { padding: 4px 10px; font-size: 13px; }
+  .erro { color: #b42318; }
+  .entrada { display: grid; place-items: center; min-height: 100vh; padding: 20px; background: #eaf4fa; }
+  .entrada .cartao { width: 100%; max-width: 400px; padding: 24px; display: grid; gap: 14px; }
+  .console { display: grid; grid-template-columns: 210px minmax(0, 1fr); min-height: 100vh; }
+  .lado { background: #f5f8fa; border-right: 1px solid #dbe2ea; padding: 18px 8px; display: flex; flex-direction: column; gap: 2px; }
+  .lado b { padding: 0 12px 16px; font-size: 16px; }
+  .lado a, .lado .sair { border-radius: 6px; padding: 8px 12px; color: #334155; text-decoration: none; }
+  .lado a:hover { background: #eaf0f5; }
+  .lado a[aria-current] { background: #dcebf5; color: #0f172a; font-weight: 600; }
+  .conta { margin-top: auto; padding: 12px; border-top: 1px solid #dbe2ea; font-size: 13px; overflow-wrap: anywhere; }
+  .lado .sair { background: none; border: 0; padding: 6px 0; text-decoration: underline; }
+  main { padding: 24px 28px; }
+  section { display: grid; gap: 18px; }
+  .cab { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .linha { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
+  .cresce { flex: 1; min-width: 200px; }
+  .rol { overflow-x: auto; padding: 0; }
+  table { width: 100%; border-collapse: collapse; }
+  th { font-size: 12px; color: #526077; font-weight: 500; text-align: left; }
+  th, td { padding: 11px 16px; border-bottom: 1px solid #dbe2ea; white-space: nowrap; }
+  td:first-child { white-space: normal; min-width: 150px; overflow-wrap: anywhere; }
+  td:last-child { text-align: right; }
+  tr:last-child td { border-bottom: 0; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+  pre { margin: 10px 0 0; background: #0f172a; color: #e2e8f0; border-radius: 8px; padding: 14px; overflow: auto; max-height: 460px; }
+  .t { display: inline-block; border-radius: 99px; padding: 2px 9px; font-size: 12px; background: #e5e9ef; color: #334155; }
+  .ativa { background: #dcfce7; color: #166534; }
+  .vencida { background: #fef3c7; color: #854d0e; }
+  .dias { display: flex; align-items: end; gap: 4px; height: 180px; border-bottom: 1px solid #7b8798; margin-top: 14px; }
+  .dias i { flex: 1; background: #0284c7; border-radius: 3px 3px 0 0; }
+  .eixo { display: flex; justify-content: space-between; }
+  dialog { border: 0; border-radius: 12px; padding: 24px; width: min(460px, 92vw); color: #0f172a; }
+  dialog::backdrop { background: #0f172a99; }
+  dialog form, dialog > div { display: grid; gap: 14px; }
+  .dir { display: flex; gap: 8px; justify-content: flex-end; }
+  .chave { display: flex; gap: 8px; align-items: center; background: #eaf4fa; border-radius: 8px; padding: 12px; }
+  .chave code { flex: 1; overflow-wrap: anywhere; user-select: all; }
+  @media (max-width: 700px) {
+    .console { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+    .lado { flex-direction: row; flex-wrap: wrap; align-items: center; padding: 10px; border-right: 0; border-bottom: 1px solid #dbe2ea; }
+    .lado b { width: 100%; padding-bottom: 6px; }
+    .conta { margin: 0; border: 0; width: 100%; padding: 6px 12px; }
+    main { padding: 20px 16px; }
+  }
+</style>
+</head>
+<body>
+<div class="entrada" id="telaEntrada" hidden>
+  <form class="cartao" id="formEntrada">
+    <b>Start Tributos</b>
+    <div><h2 id="tituloEntrada">Entre na sua conta</h2><p class="suave" id="textoEntrada"></p></div>
+    <label>E-mail<input class="campo" id="email" type="email" autocomplete="username" maxlength="254" required placeholder="voce@empresa.com.br" /></label>
+    <label>Senha<input class="campo" id="senha" type="password" maxlength="128" required /></label>
+    <p class="erro" id="erroEntrada" role="alert" hidden></p>
+    <button class="b" id="botaoEntrada">Entrar</button>
+    <button class="b s" type="button" id="trocarModo">Criar conta grátis</button>
+  </form>
+</div>
+
+<div class="console" id="telaConsole" hidden>
+  <nav class="lado">
+    <b>Start Tributos</b>
+    <a href="#inicio">Início</a>
+    <a href="#testar">Testar consulta</a>
+    <a href="#chaves">Chaves de API</a>
+    <a href="#uso">Uso</a>
+    <a href="/docs" target="_blank" rel="noopener">Documentação</a>
+    <div class="conta"><span id="contaEmail"></span><div class="miudo">Plano grátis · <span id="contaLimite"></span> por minuto</div><button class="sair" id="sair">Sair</button></div>
+  </nav>
+  <main>
+    <p class="erro" id="erroGeral" role="alert" hidden></p>
+
+    <section data-tela="inicio" hidden>
+      <h1>Comece em 3 passos</h1>
+      <div class="cartao"><b>1. Crie uma chave</b><p class="suave">Uma para cada sistema. <a href="#chaves">Ir para as chaves</a></p></div>
+      <div class="cartao"><b>2. Coloque a chave no seu sistema</b><pre id="exemplo"></pre></div>
+      <div class="cartao"><b>3. Acompanhe o uso</b><p class="suave">Veja quantas consultas cada chave fez. <a href="#uso">Ir para o uso</a></p></div>
+    </section>
+
+    <section data-tela="testar" hidden>
+      <div><h1>Testar consulta</h1><p class="suave">Veja a resposta sem programar nada. Este teste não conta no seu uso.</p></div>
+      <form class="linha" id="formTeste">
+        <label class="cresce">Código de barras<input class="campo" id="tGtin" inputmode="numeric" value="7894900010015" required /></label>
+        <label>Regime<select class="campo" id="tRegime"><option value="simples_nacional">Simples Nacional</option><option value="simples_regular">Simples, opção regular</option><option value="lucro_presumido">Lucro Presumido</option><option value="lucro_real">Lucro Real</option></select></label>
+        <label>UF<input class="campo" id="tUf" value="RR" maxlength="2" size="3" required /></label>
+        <button class="b">Consultar</button>
+      </form>
+      <pre id="tResposta" aria-live="polite">A resposta aparece aqui.</pre>
+    </section>
+
+    <section data-tela="chaves" hidden>
+      <div class="cab"><div><h1>Chaves de API</h1><p class="suave">Crie uma chave para cada sistema que vai consultar o Start Tributos.</p></div><button class="b" id="abrirCriar">Criar chave</button></div>
+      <div class="linha">
+        <label class="cresce">Nome da chave<input class="campo" id="filtroNome" type="search" /></label>
+        <label>Situação<select class="campo" id="filtroSituacao"><option value="ativa">Ativas</option><option value="vencida">Vencidas</option><option value="revogada">Revogadas</option><option value="">Todas</option></select></label>
+      </div>
+      <div class="cartao rol"><table><thead><tr><th>Nome</th><th>Situação</th><th>Vence em</th><th>Criada em</th><th>Último uso</th><th></th></tr></thead><tbody id="chaves"></tbody></table></div>
+    </section>
+
+    <section data-tela="uso" hidden>
+      <div class="cab">
+        <div><h1>Uso</h1><p class="suave">Cada chamada conta uma vez, também a consulta em lote.</p></div>
+        <div class="linha">
+          <label>Chave<select class="campo" id="usoChave"></select></label>
+          <label>Período<select class="campo" id="usoDias"><option value="14">Últimos 14 dias</option><option value="30">Últimos 30 dias</option></select></label>
+        </div>
+      </div>
+      <div class="cartao"><div class="cab"><b>Consultas por dia</b><strong style="font-size:22px" id="usoTotal"></strong></div><div class="dias" id="usoBarras" role="img"></div><div class="eixo miudo"><span id="usoDe"></span><span id="usoAte"></span></div></div>
+    </section>
+  </main>
+</div>
+
+<dialog id="janelaCriar">
+  <form id="formCriar">
+    <div><h2>Criar chave</h2><p class="suave">Dê o nome do sistema que vai usá-la.</p></div>
+    <label>Nome da chave<input class="campo" id="nome" maxlength="80" required placeholder="Ex.: ERP da loja" /></label>
+    <label>Validade<select class="campo" id="validade"><option value="nunca">Nunca</option><option value="30">30 dias</option><option value="90">90 dias</option><option value="365">1 ano</option></select></label>
+    <p class="erro" id="erroCriar" role="alert" hidden></p>
+    <div class="dir"><button class="b s" type="button" data-fechar>Cancelar</button><button class="b">Criar chave</button></div>
+  </form>
+  <div id="criada" hidden>
+    <div><h2>Copie sua chave agora</h2><p class="suave">Por segurança, ela não aparece de novo. Se perder, crie outra e revogue esta.</p></div>
+    <div class="chave"><code id="chaveNova"></code><button class="b m" id="copiar">Copiar</button></div>
+    <div class="dir"><button class="b" id="jaCopiei">Já copiei</button></div>
+  </div>
+</dialog>
+
+<dialog id="janelaRevogar">
+  <form id="formRevogar">
+    <div><h2>Revogar a chave?</h2><p class="suave">O sistema que usa <b id="revogarNome"></b> para de consultar na hora. Não dá para desfazer.</p></div>
+    <p class="erro" id="erroRevogar" role="alert" hidden></p>
+    <div class="dir"><button class="b s" type="button" data-fechar>Cancelar</button><button class="b p">Revogar chave</button></div>
+  </form>
+</dialog>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const TELAS = ['inicio', 'testar', 'chaves', 'uso'];
+  let conta = null;
+  let aRevogar = null;
+
+  async function chamar(caminho, corpo) {
+    const resposta = await fetch(`/conta/${caminho}`, corpo === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) })
+      .catch(() => { throw new Error('Sem conexão. Tente de novo.'); });
+    const json = await resposta.json().catch(() => ({}));
+    if (resposta.status === 401 && conta) { conta = null; for (const d of document.querySelectorAll('dialog')) d.close(); mostrar('telaEntrada'); }
+    if (!resposta.ok) throw Object.assign(new Error(json.erro || 'Algo deu errado. Tente de novo.'), { status: resposta.status });
+    return json;
+  }
+  function erro(id, mensagem) { $(id).textContent = mensagem || ''; $(id).hidden = !mensagem; }
+  function mostrar(id) { for (const t of ['telaEntrada', 'telaConsole']) $(t).hidden = t !== id; }
+
+  /** Trava o botão enquanto envia: dois cliques não criam duas chaves. */
+  function aoEnviar(form, idDoErro, fazer) {
+    $(form).onsubmit = async (evento) => {
+      evento.preventDefault();
+      const botao = $(form).querySelector('button:not([type])');
+      botao.disabled = true;
+      erro(idDoErro);
+      try { await fazer(); } catch (e) { erro(idDoErro, e.message); } finally { botao.disabled = false; }
+    };
+  }
+  const quando = (iso, hora) => iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', ...(hora ? { timeStyle: 'short' } : {}) }) : null;
+  const criar = (tag, texto, classe) => { const e = document.createElement(tag); if (texto != null) e.textContent = texto; if (classe) e.className = classe; return e; };
+
+  function desenharChaves() {
+    const nome = $('filtroNome').value.trim().toLowerCase();
+    const situacao = $('filtroSituacao').value;
+    const lista = conta.chaves.filter((c) => (!situacao || c.situacao === situacao) && c.nome.toLowerCase().includes(nome));
+    $('chaves').replaceChildren(...lista.map((c) => {
+      const linha = criar('tr');
+      const celula = (...filhos) => { const td = criar('td'); td.append(...filhos); linha.append(td); };
+      const prefixo = criar('div', null, 'miudo'); prefixo.append(criar('code', `${c.prefixo}…`));
+      celula(criar('b', c.nome), prefixo);
+      celula(criar('span', { ativa: 'Ativa', vencida: 'Vencida', revogada: 'Revogada' }[c.situacao], `t ${c.situacao}`));
+      celula(quando(c.venceEm) ?? 'Nunca');
+      celula(quando(c.criadoEm));
+      celula(quando(c.ultimoUsoEm, true) ?? 'Nunca');
+      if (c.situacao === 'ativa') {
+        const botao = criar('button', 'Revogar', 'b p m');
+        botao.setAttribute('aria-label', `Revogar ${c.nome}`);
+        botao.onclick = () => { aRevogar = c; $('revogarNome').textContent = c.nome; erro('erroRevogar'); $('janelaRevogar').showModal(); };
+        celula(botao);
+      } else celula();
+      return linha;
+    }));
+    if (!lista.length) {
+      const linha = criar('tr'); const td = criar('td', conta.chaves.length ? 'Nenhuma chave com esse filtro.' : 'Você ainda não tem chaves. Clique em Criar chave.', 'suave');
+      td.colSpan = 6; td.style.textAlign = 'left'; linha.append(td); $('chaves').append(linha);
+    }
+  }
+  async function desenharUso() {
+    const { dias } = await chamar(`uso?dias=${$('usoDias').value}&chave=${$('usoChave').value}`);
+    const total = dias.reduce((soma, d) => soma + d.consultas, 0);
+    const maior = Math.max(1, ...dias.map((d) => d.consultas));
+    const curto = (dia) => dia.split('-').reverse().slice(0, 2).join('/');
+    $('usoTotal').textContent = total.toLocaleString('pt-BR');
+    $('usoBarras').setAttribute('aria-label', dias.map((d) => `${curto(d.dia)}: ${d.consultas}`).join('; '));
+    $('usoBarras').replaceChildren(...dias.map((d) => { const b = criar('i'); b.style.height = `${(d.consultas / maior) * 100}%`; b.title = `${curto(d.dia)}: ${d.consultas}`; return b; }));
+    $('usoDe').textContent = curto(dias[0].dia);
+    $('usoAte').textContent = curto(dias.at(-1).dia);
+  }
+  async function carregar() {
+    conta = await chamar('dados');
+    $('contaEmail').textContent = conta.email;
+    $('contaLimite').textContent = conta.limitePorMinuto;
+    const escolhida = $('usoChave').value;
+    $('usoChave').replaceChildren(new Option('Todas', ''), ...conta.chaves.map((c) => new Option(c.nome, c.id)));
+    $('usoChave').value = escolhida;
+    desenharChaves();
+  }
+  async function abrirTela() {
+    if (!conta) return;
+    const tela = TELAS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'chaves';
+    for (const s of document.querySelectorAll('[data-tela]')) s.hidden = s.dataset.tela !== tela;
+    for (const a of document.querySelectorAll('.lado a')) a.getAttribute('href') === `#${tela}` ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+    erro('erroGeral');
+    try { if (tela === 'uso') await desenharUso(); } catch (e) { erro('erroGeral', e.message); }
+  }
+
+  let criando = false;
+  function mudarModo(criar) {
+    criando = criar;
+    $('tituloEntrada').textContent = criar ? 'Crie sua conta grátis' : 'Entre na sua conta';
+    $('textoEntrada').textContent = criar ? 'Use uma senha de 10 caracteres ou mais e guarde-a: não enviamos nada por e-mail.' : 'Para criar e acompanhar as suas chaves.';
+    $('botaoEntrada').textContent = criar ? 'Criar conta' : 'Entrar';
+    $('trocarModo').textContent = criar ? 'Já tenho conta' : 'Criar conta grátis';
+    $('senha').autocomplete = criar ? 'new-password' : 'current-password';
+    $('senha').minLength = criar ? 10 : 0;
+    erro('erroEntrada');
+  }
+  mudarModo(false);
+  $('trocarModo').onclick = () => { mudarModo(!criando); $('email').focus(); };
+  aoEnviar('formEntrada', 'erroEntrada', async () => {
+    await chamar(criando ? 'criar' : 'entrar', { email: $('email').value, senha: $('senha').value });
+    $('senha').value = '';
+    await carregar(); mostrar('telaConsole'); await abrirTela();
+  });
+  $('sair').onclick = async () => { try { await chamar('sair', {}); location.reload(); } catch (e) { erro('erroGeral', e.message); } };
+
+  $('abrirCriar').onclick = () => { $('formCriar').reset(); $('formCriar').hidden = false; $('criada').hidden = true; erro('erroCriar'); $('copiar').textContent = 'Copiar'; $('janelaCriar').showModal(); };
+  aoEnviar('formCriar', 'erroCriar', async () => {
+    const { chave } = await chamar('chaves', { nome: $('nome').value, validade: $('validade').value });
+    $('chaveNova').textContent = chave;
+    $('formCriar').hidden = true; $('criada').hidden = false; $('copiar').focus();
+    // A chave já existe: uma falha só na lista não pode esconder a única vez que ela aparece.
+    await carregar().catch((e) => erro('erroGeral', e.message));
+  });
+  $('copiar').onclick = async () => {
+    try { await navigator.clipboard.writeText($('chaveNova').textContent); $('copiar').textContent = 'Copiada'; }
+    catch { getSelection().selectAllChildren($('chaveNova')); $('copiar').textContent = 'Use Ctrl+C'; }
+  };
+  $('jaCopiei').onclick = () => $('janelaCriar').close();
+  // Esc não fecha a janela com a chave: ela não aparece de novo.
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('janelaCriar').open && !$('criada').hidden) e.preventDefault(); });
+  $('janelaCriar').oncancel = (e) => { if (!$('criada').hidden) e.preventDefault(); };
+  $('janelaCriar').onclose = () => { $('chaveNova').textContent = ''; };
+  aoEnviar('formRevogar', 'erroRevogar', async () => { await chamar(`chaves/${aRevogar.id}/revogar`, {}); $('janelaRevogar').close(); await carregar(); });
+  for (const b of document.querySelectorAll('[data-fechar]')) b.onclick = () => b.closest('dialog').close();
+
+  $('filtroNome').oninput = desenharChaves;
+  $('filtroSituacao').onchange = desenharChaves;
+  $('usoChave').onchange = $('usoDias').onchange = abrirTela;
+  aoEnviar('formTeste', 'erroGeral', async () => {
+    const r = await fetch('/v1/consultar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gtin: $('tGtin').value.trim(), regime: $('tRegime').value, uf: $('tUf').value.trim().toUpperCase() }) })
+      .catch(() => { throw new Error('Sem conexão. Tente de novo.'); });
+    $('tResposta').textContent = JSON.stringify(await r.json(), null, 2);
+  });
+  $('exemplo').textContent = `curl -X POST ${location.origin}/v1/consultar \\\n  -H "Content-Type: application/json" \\\n  -H "X-API-Key: SUA_CHAVE" \\\n  -d '{"gtin":"7894900010015","regime":"simples_nacional","uf":"RR"}'`;
+  addEventListener('hashchange', abrirTela);
+
+  carregar().then(() => { mostrar('telaConsole'); return abrirTela(); }, (e) => { if (e.status !== 401) erro('erroEntrada', e.message); mostrar('telaEntrada'); });
+</script>
+</body>
+</html>

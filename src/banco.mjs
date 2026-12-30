@@ -161,7 +161,36 @@ export function garantirSchema(db) {
       criado_em TEXT NOT NULL,
       revogado_em TEXT
     );
+
+    CREATE TABLE IF NOT EXISTS contas (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      email TEXT NOT NULL UNIQUE,
+      senha TEXT NOT NULL,
+      limite_por_minuto INTEGER NOT NULL DEFAULT 180,
+      bloqueada_em TEXT,
+      criado_em TEXT NOT NULL,
+      ultimo_acesso_em TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sessoes (
+      hash TEXT PRIMARY KEY,
+      conta_id INTEGER NOT NULL REFERENCES contas(id),
+      expira_em INTEGER NOT NULL -- em milissegundos
+    );
+
+    CREATE TABLE IF NOT EXISTS uso_por_dia (
+      chave_id INTEGER NOT NULL REFERENCES api_keys(id),
+      dia TEXT NOT NULL,
+      consultas INTEGER NOT NULL,
+      PRIMARY KEY (chave_id, dia)
+    ) WITHOUT ROWID;
   `);
+
+  // A chave criada pela equipe segue sem conta, com o limite dela.
+  const colunasDaChave = new Set(db.prepare('PRAGMA table_info(api_keys)').all().map((c) => c.name));
+  if (!colunasDaChave.has('conta_id')) db.exec('ALTER TABLE api_keys ADD COLUMN conta_id INTEGER REFERENCES contas(id);');
+  if (!colunasDaChave.has('vence_em')) db.exec('ALTER TABLE api_keys ADD COLUMN vence_em TEXT;');
+  db.exec('CREATE INDEX IF NOT EXISTS api_keys_por_conta ON api_keys (conta_id);');
 
   // Migração aditiva segura para bancos SQLite já criados antes das colunas de preço sugerido
   const cols = new Set(db.prepare('PRAGMA table_info(produtos_catalogo)').all().map((c) => c.name));
