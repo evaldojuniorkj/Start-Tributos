@@ -19,7 +19,8 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const hash = (texto) => createHash('sha256').update(texto, 'utf8').digest('hex');
 const derivar = promisify(scrypt);
-const CUSTO = { N: 2 ** 15, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
+/** 16 MB por conferência: o serviço tem 256 MB no total. */
+const CUSTO = { N: 2 ** 14, r: 8, p: 5 };
 
 async function guardarSenha(senha) {
   const sal = randomBytes(16);
