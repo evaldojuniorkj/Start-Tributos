@@ -4,7 +4,7 @@
 //   - Público (sem chave): /health, /docs, /openapi.json, /painel, POST /v1/consultar e GET /v1/tabelas/classtrib (30 req/min por IP + cache LRU)
 //   - Chave gratuita de sistema (`X-API-Key: st_live_...` ou `Bearer st_live_...`): POST /v1/consultar-lote (até 200 itens) + limite maior (180+ req/min)
 //   - Conta do cliente (/conta): entra com e-mail e senha, e cria as próprias chaves (src/conta.mjs)
-//   - Admin (`Bearer START_TRIBUTOS_ADMIN_KEY`): /v1/produtos, /v1/curadoria, /v1/chaves, revisão, aprovação e /analisar-rotulo
+//   - Admin (`Bearer START_TRIBUTOS_ADMIN_KEY`): /v1/produtos, /v1/curadoria, /v1/chaves, /v1/contas, revisão, aprovação e /analisar-rotulo
 //
 // Uso:
 //   HOST=127.0.0.1 PORT=4320 node src/api.mjs
@@ -18,6 +18,7 @@ import { consultarTributacao, consultarLote, revisarEnquadramento, aprovarLote, 
 import { aplicarEstiloTexto, OPCOES_PADRAO } from './padronizador.mjs';
 import { gerarOpenApi } from './openapi.mjs';
 import { criarRotasDaConta, diaDeBrasilia } from './conta.mjs';
+import { bloquearConta, listarContas, mudarLimite } from './contas.mjs';
 
 const PAINEL_URL = new URL('./painel.html', import.meta.url);
 const DOCS_URL = new URL('./docs.html', import.meta.url);
@@ -406,28 +407,38 @@ export function criarServidorApi(db, opcoes = {}) {
         const status = (url.searchParams.get('status') || '').trim();
         const caixa = url.searchParams.get('caixa') || 'maiuscula';
         const lim = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 50)));
+        const pagina = Math.max(1, Math.trunc(Number(url.searchParams.get('pagina'))) || 1);
         const conds = [];
         const vals = [];
         if (busca) {
-          conds.push('(p.gtin LIKE ? OR p.ncm LIKE ? OR p.nome_padronizado LIKE ?)');
-          const like = `%${busca.toUpperCase()}%`;
-          vals.push(like, like, like);
+          conds.push('(p.gtin LIKE ? OR coalesce(e.ncm, p.ncm) LIKE ? OR p.nome_padronizado LIKE ?)');
+          // O nome é guardado sem acento, e o NCM sem ponto.
+          const nome = `%${busca.normalize('NFD').replace(/\p{M}/gu, '').toUpperCase()}%`;
+          const numero = `%${/^[\d.\s-]+$/.test(busca) ? busca.replace(/\D/g, '') : busca}%`;
+          vals.push(numero, numero, nome);
         }
         if (status) { conds.push('e.status = ?'); vals.push(status); }
         const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+        // Só a regra mais nova de cada produto: a revisão entra ao lado da triagem, e sem isto o aprovado seguiria na fila.
+        const de = `
+            FROM produtos_catalogo p
+            LEFT JOIN enquadramentos_ibs_cbs e
+              ON e.id = (SELECT u.id FROM enquadramentos_ibs_cbs u WHERE u.produto_id = p.id ORDER BY u.inicio_vigencia DESC LIMIT 1)
+            LEFT JOIN ncm_oficial n ON n.codigo = coalesce(e.ncm, p.ncm)
+            ${where}`;
+        const total = db.prepare(`SELECT count(*) AS n ${de}`).get(...vals).n;
         const rows = db.prepare(`
-          SELECT p.gtin, p.codigo_origem, p.nome_padronizado, p.categoria, p.embalagem, p.medida, p.ncm,
+          SELECT p.gtin, p.codigo_origem, p.nome_padronizado, p.categoria, p.embalagem, p.medida,
+                 coalesce(e.ncm, p.ncm) AS ncm, n.descricao AS ncm_descricao,
                  p.preco_sugerido_centavos, p.preco_observacoes, p.preco_uf,
                  e.cst_ibs_cbs, e.c_class_trib, e.sujeito_is_origem, e.status, e.motivo
-            FROM produtos_catalogo p
-            LEFT JOIN enquadramentos_ibs_cbs e ON e.produto_id = p.id
-            ${where}
-           ORDER BY p.nome_padronizado LIMIT ?
-        `).all(...vals, lim);
+            ${de}
+           ORDER BY p.nome_padronizado, p.id LIMIT ? OFFSET ?
+        `).all(...vals, lim, (pagina - 1) * lim);
 
         const estilo = { ...OPCOES_PADRAO, caixa };
         const itens = rows.map((r) => ({ ...r, nome: aplicarEstiloTexto(r.nome_padronizado, estilo), sujeito_is_origem: Boolean(r.sujeito_is_origem) }));
-        return enviarJson(res, 200, { total: itens.length, itens });
+        return enviarJson(res, 200, { total, pagina, paginas: Math.max(1, Math.ceil(total / lim)), itens });
       }
 
       if (req.method === 'GET' && path === '/v1/curadoria') {
@@ -458,6 +469,28 @@ export function criarServidorApi(db, opcoes = {}) {
       if (req.method === 'POST' && path === '/v1/recuperacoes/retirar') {
         if (!verificarAdmin(req, res)) return;
         return enviarJson(res, 200, { itens: retirarRecuperacoes() });
+      }
+
+      if (req.method === 'GET' && path === '/v1/contas') {
+        if (!verificarAdmin(req, res)) return;
+        return enviarJson(res, 200, listarContas(db, {
+          busca: url.searchParams.get('busca') ?? '',
+          situacao: url.searchParams.get('situacao') ?? '',
+          pagina: Math.max(1, Math.trunc(Number(url.searchParams.get('pagina'))) || 1),
+        }));
+      }
+
+      const matchLimite = req.method === 'POST' && path.match(/^\/v1\/(contas|chaves)\/(\d+)\/limite$/);
+      if (matchLimite) {
+        if (!verificarAdmin(req, res)) return;
+        const { limitePorMinuto } = Object(await lerJsonBody(req, 4 * 1024));
+        return enviarJson(res, 200, mudarLimite(db, matchLimite[1], Number(matchLimite[2]), limitePorMinuto));
+      }
+
+      const matchBloqueio = req.method === 'POST' && path.match(/^\/v1\/contas\/(\d+)\/(bloquear|desbloquear)$/);
+      if (matchBloqueio) {
+        if (!verificarAdmin(req, res)) return;
+        return enviarJson(res, 200, bloquearConta(db, Number(matchBloqueio[1]), matchBloqueio[2] === 'bloquear'));
       }
 
       const matchRevogar = req.method === 'POST' && path.match(/^\/v1\/chaves\/(\d+)\/revogar$/);

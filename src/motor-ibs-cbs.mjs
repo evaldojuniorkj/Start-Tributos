@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { normalizarGtin } from '../catalogo.mjs';
 import { aplicarEstiloTexto, OPCOES_PADRAO } from './padronizador.mjs';
+import { diaDeBrasilia } from './conta.mjs';
 
 const JEV_API_URL = 'https://api.typesafe.ai/v1/systemone';
 const JEV_MODEL = 'jev-latest';
@@ -523,13 +524,22 @@ export function revisarEnquadramento(db, gtinInput, dados) {
   const revisadoPor = String(dados.revisadoPor ?? '').trim();
   if (!revisadoPor) throw new Error('revisadoPor é obrigatório.');
 
-  const inicioVigencia = dados.inicioVigencia || new Date().toISOString().slice(0, 10);
+  const inicioVigencia = dados.inicioVigencia || diaDeBrasilia();
   const agora = new Date().toISOString();
   const sujeitoIs = dados.sujeitoIsOrigem ? 1 : 0;
 
   db.exec('BEGIN');
   try {
+    // Trocar só o NCM não perde o anexo da lei que a triagem achou para a mesma classificação.
+    const anexo = dados.anexoLc214 ?? db.prepare(`
+      SELECT anexo_lc214 FROM enquadramentos_ibs_cbs WHERE produto_id = ? AND c_class_trib = ? ORDER BY inicio_vigencia DESC LIMIT 1
+    `).get(prod.id, cClassTrib)?.anexo_lc214 ?? null;
     db.prepare('UPDATE produtos_catalogo SET ncm = ?, atualizado_em = ? WHERE id = ?').run(ncm, agora, prod.id);
+    // A revisão anterior termina na véspera: duas revisadas valendo no mesmo dia fariam a consulta responder conflito.
+    db.prepare(`
+      UPDATE enquadramentos_ibs_cbs SET fim_vigencia = date(?, '-1 day'), atualizado_em = ?
+       WHERE produto_id = ? AND status = 'revisado' AND inicio_vigencia < ? AND (fim_vigencia IS NULL OR fim_vigencia >= ?)
+    `).run(inicioVigencia, agora, prod.id, inicioVigencia, inicioVigencia);
     db.prepare(`
       INSERT INTO enquadramentos_ibs_cbs (
         produto_id, inicio_vigencia, fim_vigencia, ncm, cst_ibs_cbs, c_class_trib,
@@ -561,7 +571,7 @@ export function revisarEnquadramento(db, gtinInput, dados) {
       cClassTrib,
       sujeitoIs,
       sujeitoIs ? '200' : null,
-      dados.anexoLc214 ?? null,
+      anexo,
       dados.motivo ?? 'Aprovado por revisão fiscal.',
       dados.fonteUrl,
       dados.fundamentoLegal ?? ctRow.referencia_normativa ?? null,
